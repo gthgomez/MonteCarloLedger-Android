@@ -22,11 +22,11 @@ import org.junit.runner.RunWith
 /**
  * Migration matrix torture tests.
  *
- * Every historically supported upgrade path must reach the current schema (v18)
+ * Every historically supported upgrade path must reach the current schema (v19)
  * without dropping, corrupting, or misrepresenting user financial state. We
  * exercise:
- *   - the schema-exported chain 9 -> 18 with representative data
- *   - the 14 -> 15 and 17 -> 18 migrations
+ *   - the schema-exported chain 9 -> 19 with representative data
+ *   - the 14 -> 15 and 17 -> 18 and 18 -> 19 migrations
  *   - hand-built legacy databases (v1 and v5) upgraded through the FULL chain
  *     and then OPENED through Room so entity mapping is exercised, not just SQL
  *   - adversarial inputs: duplicate case-only categories, missing settings,
@@ -44,25 +44,7 @@ class MigrationMatrixTest {
         AppDatabase::class.java
     )
 
-    private val fullChain: List<Migration> = listOf(
-        AppDatabase.MIGRATION_1_2_FOR_TEST,
-        AppDatabase.MIGRATION_2_3_FOR_TEST,
-        AppDatabase.MIGRATION_3_4_FOR_TEST,
-        AppDatabase.MIGRATION_4_5_FOR_TEST,
-        AppDatabase.MIGRATION_5_6_FOR_TEST,
-        AppDatabase.MIGRATION_6_7_FOR_TEST,
-        AppDatabase.MIGRATION_7_8_FOR_TEST,
-        AppDatabase.MIGRATION_8_9_FOR_TEST,
-        AppDatabase.MIGRATION_9_10_FOR_TEST,
-        AppDatabase.MIGRATION_10_11_FOR_TEST,
-        AppDatabase.MIGRATION_11_12_FOR_TEST,
-        AppDatabase.MIGRATION_12_13_FOR_TEST,
-        AppDatabase.MIGRATION_13_14_FOR_TEST,
-        AppDatabase.MIGRATION_14_15_FOR_TEST,
-        AppDatabase.MIGRATION_15_16_FOR_TEST,
-        AppDatabase.MIGRATION_16_17_FOR_TEST,
-        AppDatabase.MIGRATION_17_18_FOR_TEST,
-    )
+    private val fullChain: List<Migration> = AppDatabase.MIGRATIONS_FOR_TEST
 
     @After
     fun tearDown() {
@@ -74,11 +56,11 @@ class MigrationMatrixTest {
     }
 
     // ---------------------------------------------------------------------
-    // Schema-exported chain: 9 -> 18
+    // Schema-exported chain: 9 -> 19
     // ---------------------------------------------------------------------
 
     @Test
-    fun fullChain9To18_preservesRepresentativeLedgerData() {
+    fun fullChain9To19_preservesRepresentativeLedgerData() {
         val name = "migration-fullchain"
         val db9 = helper.createDatabase(name, 9)
 
@@ -114,8 +96,8 @@ class MigrationMatrixTest {
         db9.close()
 
         val migrated = helper.runMigrationsAndValidate(
-            name, 18, true,
-            *fullChain.drop(8).toTypedArray() // 9_10 .. 17_18
+            name, 19, true,
+            *fullChain.drop(8).toTypedArray() // 9_10 .. 18_19
         )
 
         // Ledger rows survive.
@@ -183,12 +165,37 @@ class MigrationMatrixTest {
         migrated.close()
     }
 
+    @Test
+    fun migration18To19_addsIntervalAndAmountOverrideMarkerWithDefaults() {
+        val name = "migration-18-19"
+        try {
+            helper.createDatabase(name, 18).use { db ->
+                db.execSQL("INSERT INTO payments (id, name, amount_cents, frequency, next_date, is_active, isAutoWithdraw) " +
+                    "VALUES (1, 'Rent', 120000, 'Monthly', '2026-12-01', 1, 0)")
+                db.execSQL("INSERT INTO bill_occurrences (id, payment_id, due_date, amount_cents, is_paid, is_user_modified) " +
+                    "VALUES (1, 1, '2026-12-01', 120000, 0, 0)")
+            }
+            helper.runMigrationsAndValidate(name, 19, true, AppDatabase.MIGRATION_18_19_FOR_TEST).use { db ->
+                db.query("SELECT interval_days FROM payments WHERE id=1").use { row ->
+                    assertTrue(row.moveToFirst())
+                    assertTrue(row.isNull(0))
+                }
+                db.query("SELECT has_amount_override FROM bill_occurrences WHERE id=1").use { row ->
+                    assertTrue(row.moveToFirst())
+                    assertEquals(0, row.getInt(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Hand-built legacy databases upgraded through the full chain
     // ---------------------------------------------------------------------
 
     @Test
-    fun legacyV1To18_fullChain_opensThroughRoomAndPreservesLedger() = runBlocking {
+    fun legacyV1To19_fullChain_opensThroughRoomAndPreservesLedger() = runBlocking {
         val name = "migration-legacy-v1"
         createLegacyDb(
             name,
@@ -210,7 +217,7 @@ class MigrationMatrixTest {
             .addMigrations(*fullChain.toTypedArray())
             .build()
         try {
-            assertEquals("Room must run the whole chain on open", 18, room.openHelper.writableDatabase.version)
+            assertEquals("Room must run the whole chain on open", 19, room.openHelper.writableDatabase.version)
 
             val transactions = room.transactionDao().getAll().first()
             assertEquals(1, transactions.size)
@@ -242,7 +249,7 @@ class MigrationMatrixTest {
     }
 
     @Test
-    fun legacyV5To18_fullChain_opensThroughRoomAndPreservesLedger() = runBlocking {
+    fun legacyV5To19_fullChain_opensThroughRoomAndPreservesLedger() = runBlocking {
         val name = "migration-legacy-v5"
         createLegacyDb(
             name,
@@ -264,7 +271,7 @@ class MigrationMatrixTest {
             .addMigrations(*fullChain.toTypedArray())
             .build()
         try {
-            assertEquals(18, room.openHelper.writableDatabase.version)
+            assertEquals(19, room.openHelper.writableDatabase.version)
 
             val txn = room.transactionDao().getAll().first().single()
             assertEquals("Coffee", txn.description)
@@ -306,7 +313,7 @@ class MigrationMatrixTest {
             .addMigrations(*fullChain.toTypedArray())
             .build()
         try {
-            assertEquals(18, room.openHelper.writableDatabase.version)
+            assertEquals(19, room.openHelper.writableDatabase.version)
             val count = room.transactionDao().getAll().first().size
             assertEquals("every legacy transaction must survive", 2000, count)
             val total = room.transactionDao().getTotalBalanceCents().first() ?: 0L

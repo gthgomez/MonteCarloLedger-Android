@@ -164,6 +164,7 @@ private fun BillOccurrenceEntity.toJsonElement(): JsonObject = buildJsonObject {
     putNullableString("created_at", created_at)
     putNullableString("original_due_date", original_due_date)
     put("is_user_modified", is_user_modified == 1)
+    put("has_amount_override", has_amount_override == 1)
 }
 
 private fun AccountEntity.toJsonElement(): JsonObject = buildJsonObject {

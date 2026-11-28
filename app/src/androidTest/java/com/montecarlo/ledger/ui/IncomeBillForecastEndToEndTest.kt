@@ -99,7 +99,17 @@ class IncomeBillForecastEndToEndTest {
 
         composeRule.onNodeWithText("Done").performClick()
 
-        waitForViewModelState("Forecast should include the saved income and bill") {
+        waitForViewModelState(
+            "Forecast should include the saved income and bill",
+            diagnostic = {
+                val state = viewModel.uiState.value
+                "status=${state.canonicalForecastStatus}, burden=${state.upcomingBillBurdenCents}, " +
+                    "rows=${state.forecastRows.take(8).map { it.date to it.balanceCents }}, " +
+                    "incomes=${viewModel.allIncome.value.map { it.next_date to it.frequency to it.amount_cents }}, " +
+                    "payments=${viewModel.allPayments.value.map { it.next_date to it.frequency to it.amount_cents }}, " +
+                    "occurrences=${viewModel.allBillOccurrences.value.map { it.due_date to it.amount_cents to it.is_paid }}"
+            },
+        ) {
             viewModel.uiState.value.upcomingBillBurdenCents == 5_000L &&
                 viewModel.uiState.value.forecastRows.any { it.balanceCents >= 120_000L }
         }
@@ -123,7 +133,8 @@ class IncomeBillForecastEndToEndTest {
     private fun waitForViewModelState(
         message: String,
         timeoutMillis: Long = 10_000,
-        condition: () -> Boolean
+        diagnostic: () -> String = { "" },
+        condition: () -> Boolean,
     ) {
         val deadline = SystemClock.uptimeMillis() + timeoutMillis
         var met = false
@@ -135,6 +146,6 @@ class IncomeBillForecastEndToEndTest {
                 SystemClock.sleep(50)
             }
         }
-        assertTrue(message, met)
+        assertTrue("$message ${diagnostic()}", met)
     }
 }

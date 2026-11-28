@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 19,
-    "identityHash": "80decb5fae949c2554f8b3f130547b6f",
+    "identityHash": "c7b6746af508609ad70990550b0b0711",
     "entities": [
       {
         "tableName": "income",
@@ -263,7 +263,7 @@
       },
       {
         "tableName": "bill_occurrences",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `payment_id` INTEGER NOT NULL, `due_date` TEXT NOT NULL, `amount_cents` INTEGER NOT NULL, `is_paid` INTEGER NOT NULL, `transaction_id` INTEGER, `created_at` TEXT, `original_due_date` TEXT, `is_user_modified` INTEGER NOT NULL, FOREIGN KEY(`payment_id`) REFERENCES `payments`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `payment_id` INTEGER NOT NULL, `due_date` TEXT NOT NULL, `amount_cents` INTEGER NOT NULL, `is_paid` INTEGER NOT NULL, `transaction_id` INTEGER, `created_at` TEXT, `original_due_date` TEXT, `is_user_modified` INTEGER NOT NULL, `has_amount_override` INTEGER NOT NULL, FOREIGN KEY(`payment_id`) REFERENCES `payments`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -313,6 +313,12 @@
           {
             "fieldPath": "is_user_modified",
             "columnName": "is_user_modified",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "has_amount_override",
+            "columnName": "has_amount_override",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -696,7 +702,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '80decb5fae949c2554f8b3f130547b6f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c7b6746af508609ad70990550b0b0711')"
     ]
   }
 }

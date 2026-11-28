@@ -918,7 +918,12 @@ class LedgerRepository(private val db: AppDatabase) {
             snapshot.incomes.forEach { db.incomeDao().insertIncome(it) }
             snapshot.payments.forEach { db.paymentDao().insert(it) }
             snapshot.transactions.forEach { db.transactionDao().insert(it) }
-            snapshot.billOccurrences.forEach { db.billOccurrenceDao().insert(it) }
+            snapshot.billOccurrences.forEach { occurrence ->
+                val paymentAmount = snapshot.payments.firstOrNull { it.id == occurrence.payment_id }?.amount_cents
+                db.billOccurrenceDao().insert(
+                    occurrence.copy(has_amount_override = if (occurrence.amount_cents != paymentAmount) 1 else occurrence.has_amount_override)
+                )
+            }
             // Old backups can contain a paid occurrence whose settling transaction was deleted by
             // an earlier build. Reopen only those missing links; paid/null skip rows stay untouched.
             db.billOccurrenceDao().reopenDanglingLinks()
@@ -1637,6 +1642,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     payment_id = paymentId,
                     due_date = dueDate,
                     amount_cents = amount,
+                    has_amount_override = if (version == "2.3" && obj.has("amount_cents")) 1 else 0,
                     is_paid = if (paid) 1 else 0,
                     transaction_id = transactionId,
                     original_due_date = originalDueDate,

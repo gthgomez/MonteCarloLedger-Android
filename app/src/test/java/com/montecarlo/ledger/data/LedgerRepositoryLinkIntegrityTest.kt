@@ -641,6 +641,41 @@ class LedgerRepositoryLinkIntegrityTest {
     }
 
     @Test
+    fun vaultAmountOverrideSurvivesRefreshAndForecastsExactlyOnce() = runBlocking {
+        val due = java.time.LocalDate.now().plusDays(10)
+        val payment = PaymentEntity(
+            id = 31, name = "Rent", amount_cents = 5_000L, frequency = "One-time",
+            day_of_month = null, next_date = due.toString(),
+        )
+        db.paymentDao().insert(payment)
+        db.billOccurrenceDao().insert(
+            BillOccurrenceEntity(
+                id = 32, payment_id = payment.id, due_date = due.toString(), amount_cents = 2_000L,
+                is_paid = 0, original_due_date = due.toString(), is_user_modified = 0,
+                has_amount_override = 1,
+            ),
+        )
+
+        val exported = org.json.JSONObject(repo.exportCrossPlatformVaultJson("2026-11-28T00:00:00Z"))
+        assertEquals("2.3", exported.getString("version"))
+        assertEquals(2_000L, exported.getJSONArray("bill_occurrences").getJSONObject(0).getLong("amount_cents"))
+
+        repo.restoreCrossPlatformVaultJson(exported.toString())
+        repo.syncBillOccurrences()
+
+        val restoredPayment = repo.allPayments.first().single()
+        val restoredOccurrence = repo.allBillOccurrences.first().single()
+        assertEquals(2_000L, restoredOccurrence.amount_cents)
+        assertEquals(1, restoredOccurrence.has_amount_override)
+        val events = com.montecarlo.ledger.processing.TimelineService.generateTimeline(
+            emptyList(), listOf(restoredPayment), java.time.LocalDate.now(), 30,
+            listOf(restoredOccurrence),
+        ).filter { it.type == "bill" && it.date == due }
+        assertEquals(1, events.size)
+        assertEquals(2_000L, events.single().amount_cents)
+    }
+
+    @Test
     fun deletingBillWithPaidHistoryFailsWithoutRemovingItsReceipt() = runBlocking {
         val payment = monthlyPayment()
         db.paymentDao().insert(payment)

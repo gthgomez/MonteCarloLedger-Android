@@ -130,6 +130,7 @@ private fun JsonObject.toBillOccurrenceEntity(): BillOccurrenceEntity =
         created_at = nullableString("created_at"),
         original_due_date = nullableString("original_due_date"),
         is_user_modified = if (optBool("is_user_modified", false)) 1 else 0,
+        has_amount_override = if (optBool("has_amount_override", false)) 1 else 0,
     )
 
 private fun JsonObject.toSettingsEntity(): SettingsEntity =

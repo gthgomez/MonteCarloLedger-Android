@@ -121,6 +121,25 @@ class CanonicalVaultMapperTest {
     }
 
     @Test
+    fun explicitEqualAmountOverrideRetainsV23Intent() {
+        val row = BillOccurrenceEntity(
+            id = 51, payment_id = bill.id, due_date = bill.next_date, amount_cents = bill.amount_cents,
+            has_amount_override = 1,
+        )
+        val root = Json.parseToJsonElement(
+            CanonicalVaultMapper.buildSnapshot(
+                ledgerBalanceCents = 0L, incomes = emptyList(), payments = listOf(bill),
+                transactions = emptyList(), occurrences = listOf(row), debts = emptyList(), updatedAtIso = "stamp",
+            ).toString(),
+        ).jsonObject
+        assertEquals("2.3", root.getValue("version").toString().trim('"'))
+        assertEquals(
+            bill.amount_cents.toString(),
+            root.getValue("bill_occurrences").jsonArray.single().jsonObject.getValue("amount_cents").toString(),
+        )
+    }
+
+    @Test
     fun v23RetainsV22DebtLinkAndInactiveLiabilityFields() {
         val custom = bill.copy(id = 8, frequency = "Custom", interval_days = 45, next_date = "2027-01-24")
         val root = snapshot(

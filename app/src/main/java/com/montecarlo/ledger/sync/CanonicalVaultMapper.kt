@@ -101,7 +101,8 @@ object CanonicalVaultMapper {
         }
         val requiresV22 = debts.any { !it.isActive || it.linkedPaymentId != null }
         val requiresV23 = payments.any(::requiresV23) || occurrences.any { occurrence ->
-            paymentsById[occurrence.payment_id]?.let { occurrence.amount_cents != it.amount_cents } == true
+            occurrence.has_amount_override != 0 ||
+                paymentsById[occurrence.payment_id]?.let { occurrence.amount_cents != it.amount_cents } == true
         }
         return buildJsonObject {
         put("version", when { requiresV23 -> "2.3"; requiresV22 -> "2.2"; else -> "2.1" })
@@ -177,7 +178,9 @@ object CanonicalVaultMapper {
                         put("is_user_modified", occ.is_user_modified != 0 &&
                             (occ.is_paid == 0 || occ.transaction_id != null))
                         val payment = requireNotNull(paymentsById[occ.payment_id])
-                        if (occ.amount_cents != payment.amount_cents) put("amount_cents", occ.amount_cents)
+                        if (occ.has_amount_override != 0 || occ.amount_cents != payment.amount_cents) {
+                            put("amount_cents", occ.amount_cents)
+                        }
                     },
                 )
             }

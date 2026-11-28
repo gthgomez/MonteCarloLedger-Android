@@ -67,7 +67,7 @@ interface BillOccurrenceDao {
 
     @Query(
         "DELETE FROM bill_occurrences " +
-            "WHERE payment_id = :paymentId AND is_paid = 0 AND is_user_modified = 0 AND due_date BETWEEN :start AND :end"
+            "WHERE payment_id = :paymentId AND is_paid = 0 AND is_user_modified = 0 AND has_amount_override = 0 AND due_date BETWEEN :start AND :end"
     )
     suspend fun deleteUnpaidForPaymentBetween(paymentId: Int, start: LocalDate, end: LocalDate)
 
