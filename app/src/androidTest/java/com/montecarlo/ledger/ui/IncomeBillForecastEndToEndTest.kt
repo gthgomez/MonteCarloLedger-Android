@@ -3,6 +3,7 @@ package com.montecarlo.ledger.ui
 import android.app.Application
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -87,14 +88,18 @@ class IncomeBillForecastEndToEndTest {
             .performTextInput("Rent")
         composeRule.onNodeWithContentDescription("Bill amount input field")
             .performTextInput("50")
-        composeRule.onNodeWithContentDescription("Bill recurrence selector").performClick()
+        val recurrenceSelector = composeRule.onNodeWithContentDescription("Bill recurrence selector")
+        recurrenceSelector.performClick()
         composeRule.onNodeWithText("One-time").performClick()
+        recurrenceSelector.assertTextContains("One-time", substring = false)
         composeRule.onNodeWithText("Save")
             .performScrollTo()
             .performClick()
 
         waitForViewModelState("Rent bill should be persisted") {
-            viewModel.allPayments.value.any { it.name == "Rent" && it.amount_cents == 5_000L }
+            viewModel.allPayments.value.any {
+                it.name == "Rent" && it.amount_cents == 5_000L && it.frequency == "One-time"
+            }
         }
 
         composeRule.onNodeWithText("Done").performClick()
@@ -121,6 +126,7 @@ class IncomeBillForecastEndToEndTest {
         val uiState = viewModel.uiState.value
         assertEquals(1, viewModel.allIncome.value.size)
         assertEquals(1, viewModel.allPayments.value.size)
+        assertEquals("One-time", viewModel.allPayments.value.single().frequency)
         assertEquals(5_000L, uiState.upcomingBillBurdenCents)
         assertTrue("Forecast should surface the bill", uiState.upcomingBills.any { it.contains("Rent") })
         assertTrue(

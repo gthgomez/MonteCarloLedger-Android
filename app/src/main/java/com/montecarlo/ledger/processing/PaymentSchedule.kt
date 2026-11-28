@@ -8,6 +8,7 @@ import com.montecarlo.ledger.processing.RecurrenceMath
 
 object PaymentSchedule {
     val recurrenceOptions = listOf(
+        "One-time",
         "Weekly",
         "Bi-weekly",
         "Semi-monthly",
@@ -18,7 +19,6 @@ object PaymentSchedule {
         "Annual",
         "Custom",
         "Yearly",
-        "One-time",
     )
 
     fun requiresExplicitDueDate(recurrence: String): Boolean {
