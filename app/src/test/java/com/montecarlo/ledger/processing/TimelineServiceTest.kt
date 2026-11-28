@@ -81,6 +81,36 @@ class TimelineServiceTest {
     }
 
     @Test
+    fun generateTimelineUsesPersistedUnmodifiedOccurrenceAmountOnce() {
+        val startDate = LocalDate.of(2026, 1, 1)
+        val payment = PaymentEntity(
+            id = 12,
+            name = "Edited bill",
+            amount_cents = 5_000L,
+            frequency = "Monthly",
+            day_of_month = 15,
+            next_date = "2026-02-15",
+        )
+        val occurrence = BillOccurrenceEntity(
+            id = 55,
+            payment_id = payment.id,
+            due_date = "2026-02-15",
+            amount_cents = 2_000L,
+            is_paid = 0,
+            original_due_date = "2026-02-15",
+            is_user_modified = 0,
+        )
+
+        val events = TimelineService.generateTimeline(
+            incomes = emptyList(), payments = listOf(payment), startDate = startDate,
+            daysAhead = 90, paidOccurrences = listOf(occurrence),
+        )
+        val slotEvents = events.filter { it.type == "bill" && it.date == LocalDate.of(2026, 2, 15) }
+        assertEquals(1, slotEvents.size)
+        assertEquals(2_000L, slotEvents.single().amount_cents)
+    }
+
+    @Test
     fun generateTimeline_keepsMonthlyBillsOnTheConfiguredDay() {
         val startDate = LocalDate.of(2026, 1, 1)
         val bill = PaymentEntity(

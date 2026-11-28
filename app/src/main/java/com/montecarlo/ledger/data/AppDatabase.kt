@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoryBudgetEntity::class,
         DebtEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -50,25 +50,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ledger_database"
                 )
-                    .addMigrations(
-                        MIGRATION_1_2,
-                        MIGRATION_2_3,
-                        MIGRATION_3_4,
-                        MIGRATION_4_5,
-                        MIGRATION_5_6,
-                        MIGRATION_6_7,
-                        MIGRATION_7_8,
-                        MIGRATION_8_9,
-                        MIGRATION_9_10,
-                        MIGRATION_10_11,
-                        MIGRATION_11_12,
-                        MIGRATION_12_13,
-                        MIGRATION_13_14,
-                        MIGRATION_14_15,
-                        MIGRATION_15_16,
-                        MIGRATION_16_17,
-                        MIGRATION_17_18,
-                    )
+                    .addMigrations(*ALL_MIGRATIONS.toTypedArray())
                     .build().also { INSTANCE = it }
             }
 
@@ -428,5 +410,28 @@ abstract class AppDatabase : RoomDatabase() {
         @VisibleForTesting
         val MIGRATION_17_18_FOR_TEST: Migration
             get() = MIGRATION_17_18
+
+        private val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE payments ADD COLUMN interval_days INTEGER")
+                db.execSQL("ALTER TABLE bill_occurrences ADD COLUMN has_amount_override INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        @VisibleForTesting
+        val MIGRATION_18_19_FOR_TEST: Migration
+            get() = MIGRATION_18_19
+
+        private val ALL_MIGRATIONS = listOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+            MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+            MIGRATION_17_18, MIGRATION_18_19,
+        )
+
+        @VisibleForTesting
+        val MIGRATIONS_FOR_TEST: List<Migration>
+            get() = ALL_MIGRATIONS
     }
 }

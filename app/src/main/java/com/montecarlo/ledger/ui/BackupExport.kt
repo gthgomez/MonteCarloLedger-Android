@@ -128,6 +128,7 @@ private fun PaymentEntity.toJsonElement(): JsonObject = buildJsonObject {
     put("next_date", next_date)
     put("is_active", is_active == 1)
     put("isAutoWithdraw", isAutoWithdraw)
+    interval_days?.let { put("interval_days", it) }
 }
 
 private fun TransactionEntity.toJsonElement(): JsonObject = buildJsonObject {
@@ -163,6 +164,7 @@ private fun BillOccurrenceEntity.toJsonElement(): JsonObject = buildJsonObject {
     putNullableString("created_at", created_at)
     putNullableString("original_due_date", original_due_date)
     put("is_user_modified", is_user_modified == 1)
+    put("has_amount_override", has_amount_override == 1)
 }
 
 private fun AccountEntity.toJsonElement(): JsonObject = buildJsonObject {

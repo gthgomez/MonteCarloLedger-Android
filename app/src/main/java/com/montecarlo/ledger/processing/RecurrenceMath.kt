@@ -5,7 +5,12 @@ import java.util.Locale
 
 object RecurrenceMath {
 
-    fun nextDate(date: LocalDate, frequency: String, dayOfMonth: Int? = null): LocalDate? {
+    fun nextDate(
+        date: LocalDate,
+        frequency: String,
+        dayOfMonth: Int? = null,
+        customIntervalDays: Int? = null,
+    ): LocalDate? {
         val freq = normalizeFrequency(frequency)
         return when (freq) {
             "weekly" -> date.plusWeeks(1)
@@ -33,13 +38,20 @@ object RecurrenceMath {
             "monthly" -> monthlyDate(date.plusMonths(1), dayOfMonth ?: date.dayOfMonth)
             "bimonthly" -> date.plusMonths(2).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
             "quarterly" -> date.plusMonths(3).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
-            "annually", "yearly" -> yearlyDate(date.plusYears(1), dayOfMonth ?: date.dayOfMonth)
+            "semiannual", "semiannually" -> date.plusMonths(6).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
+            "annual", "annually", "yearly" -> yearlyDate(date.plusYears(1), dayOfMonth ?: date.dayOfMonth)
+            "custom" -> customIntervalDays?.takeIf { it in 1..730 }?.toLong()?.let(date::plusDays)
             "onetime" -> null
             else -> null
         }
     }
 
-    fun previousDate(date: LocalDate, frequency: String, dayOfMonth: Int? = null): LocalDate? {
+    fun previousDate(
+        date: LocalDate,
+        frequency: String,
+        dayOfMonth: Int? = null,
+        customIntervalDays: Int? = null,
+    ): LocalDate? {
         val freq = normalizeFrequency(frequency)
         return when (freq) {
             "weekly" -> date.minusWeeks(1)
@@ -68,7 +80,9 @@ object RecurrenceMath {
             "monthly" -> monthlyDate(date.minusMonths(1), dayOfMonth ?: date.dayOfMonth)
             "bimonthly" -> date.minusMonths(2).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
             "quarterly" -> date.minusMonths(3).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
-            "annually", "yearly" -> yearlyDate(date.minusYears(1), dayOfMonth ?: date.dayOfMonth)
+            "semiannual", "semiannually" -> date.minusMonths(6).let { monthlyDate(it, dayOfMonth ?: date.dayOfMonth) }
+            "annual", "annually", "yearly" -> yearlyDate(date.minusYears(1), dayOfMonth ?: date.dayOfMonth)
+            "custom" -> customIntervalDays?.takeIf { it in 1..730 }?.toLong()?.let(date::minusDays)
             "onetime" -> null
             else -> null
         }

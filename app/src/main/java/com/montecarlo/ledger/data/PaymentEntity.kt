@@ -12,5 +12,6 @@ data class PaymentEntity(
     val day_of_month: Int?,
     val next_date: String,
     val is_active: Int = 1,
-    val isAutoWithdraw: Boolean = false
+    val isAutoWithdraw: Boolean = false,
+    val interval_days: Int? = null,
 )

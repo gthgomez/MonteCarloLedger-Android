@@ -8,6 +8,7 @@ import com.montecarlo.ledger.data.DebtKind
 import com.montecarlo.ledger.data.IncomeEntity
 import com.montecarlo.ledger.data.PaymentEntity
 import com.montecarlo.ledger.data.TransactionEntity
+import com.montecarlo.ledger.domain.DomainRules
 import com.montecarlo.ledger.util.LedgerDate
 import java.time.LocalDate
 import kotlinx.serialization.json.JsonObject
@@ -18,12 +19,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /**
- * Maps the cross-platform vault snapshot (2.1/2.2) to/from the Android Room core.
+ * Maps the cross-platform vault snapshot (2.1/2.2/2.3) to/from the Android Room core.
  * Android-only rows (goals, assets, rules) are intentionally excluded from the vault envelope.
  */
 object CanonicalVaultMapper {
     private val SUPPORTED_INCOME_FREQUENCIES = setOf("Weekly", "Bi-weekly", "Monthly", "One-time")
     private val SUPPORTED_PAYMENT_RECURRENCES = setOf("Monthly", "One-time", "Weekly", "Bi-weekly")
+    private val V23_PAYMENT_RECURRENCES = setOf("Semi-monthly", "Bi-monthly", "Quarterly", "Semiannual", "Annual", "Custom")
 
     internal fun monthlyIncomeAnchor(last: LocalDate, next: LocalDate): Int =
         if (next.dayOfMonth == minOf(last.dayOfMonth, next.lengthOfMonth())) last.dayOfMonth
@@ -70,9 +72,40 @@ object CanonicalVaultMapper {
             "This ledger has account-linked debts that the cross-platform vault cannot preserve. " +
                 "Use the encrypted Android backup until the vault format supports account links."
         }
+        val paymentsById = payments.associateBy { it.id }
+        val transactionsById = transactions.associateBy { it.id }
+        payments.forEach(::validatePaymentForSnapshot)
+        val occupiedSlots = HashSet<Pair<Int, String>>()
+        val occupiedDates = HashSet<Pair<Int, String>>()
+        val settlements = HashSet<Int>()
+        occurrences.forEach { occurrence ->
+            require(paymentsById.containsKey(occurrence.payment_id)) {
+                "A saved occurrence refers to a missing bill."
+            }
+            // An unlinked, already closed marker with no cash transaction only
+            // suppresses its slot. Its old amount does not affect the forecast.
+            require(occurrence.amount_cents > 0L) { "A bill occurrence amount must be positive." }
+            val originalDate = occurrence.original_due_date ?: occurrence.due_date
+            require(occupiedDates.add(occurrence.payment_id to occurrence.due_date)) {
+                "Cannot export multiple bill occurrences on the same due date."
+            }
+            require(occupiedSlots.add(occurrence.payment_id to originalDate)) {
+                "Cannot export a vault with duplicate original bill slots."
+            }
+            occurrence.transaction_id?.let { id ->
+                require(occurrence.is_paid != 0 && settlements.add(id)) {
+                    "Cannot export an unpaid bill with a payment link or a transaction used by multiple bills."
+                }
+                DomainRules.validateOccurrenceLink(occurrence, transactionsById[id])
+            }
+        }
         val requiresV22 = debts.any { !it.isActive || it.linkedPaymentId != null }
+        val requiresV23 = payments.any(::requiresV23) || occurrences.any { occurrence ->
+            occurrence.has_amount_override != 0 ||
+                paymentsById[occurrence.payment_id]?.let { occurrence.amount_cents != it.amount_cents } == true
+        }
         return buildJsonObject {
-        put("version", if (requiresV22) "2.2" else "2.1")
+        put("version", when { requiresV23 -> "2.3"; requiresV22 -> "2.2"; else -> "2.1" })
         put("updated_at", updatedAtIso)
         put("current_balance_cents", ledgerBalanceCents)
         putJsonArray("incomes") {
@@ -110,6 +143,7 @@ object CanonicalVaultMapper {
                         pmt.day_of_month?.let { put("due_day", it) }
                         if (pmt.next_date.isEmpty()) put("due_date", kotlinx.serialization.json.JsonNull)
                         else put("due_date", pmt.next_date)
+                        if (pmt.frequency == "Custom") put("interval_days", requireNotNull(pmt.interval_days))
                         put("is_auto_withdraw", pmt.isAutoWithdraw)
                     },
                 )
@@ -139,7 +173,14 @@ object CanonicalVaultMapper {
                         put("paid", occ.is_paid != 0)
                         occ.transaction_id?.let { put("transaction_id", canonicalIds.canonicalElement("transactions", it)) }
                         put("original_due_date", occ.original_due_date ?: occ.due_date)
-                        put("is_user_modified", occ.is_user_modified != 0)
+                        // Older readers accept paid/no-transaction markers only without
+                        // the edit flag. Both dates still identify the moved skipped slot.
+                        put("is_user_modified", occ.is_user_modified != 0 &&
+                            (occ.is_paid == 0 || occ.transaction_id != null))
+                        val payment = requireNotNull(paymentsById[occ.payment_id])
+                        if (occ.has_amount_override != 0 || occ.amount_cents != payment.amount_cents) {
+                            put("amount_cents", occ.amount_cents)
+                        }
                     },
                 )
             }
@@ -197,12 +238,35 @@ object CanonicalVaultMapper {
     }
 
     private fun mapPaymentRecurrence(value: String): String {
-        require(value in SUPPORTED_PAYMENT_RECURRENCES) {
+        require(value in SUPPORTED_PAYMENT_RECURRENCES || value in V23_PAYMENT_RECURRENCES || value == "Yearly") {
             "Bill recurrence \"$value\" is not supported for cross-platform vault export. " +
                 "Supported: ${SUPPORTED_PAYMENT_RECURRENCES.joinToString()}. " +
                 "Do not silently approximate schedules — adjust the bill or wait for contract support."
         }
-        return value
+        return if (value == "Yearly") "Annual" else value
+    }
+
+    private fun supportsV23(payment: PaymentEntity): Boolean =
+        payment.frequency in V23_PAYMENT_RECURRENCES || payment.frequency == "Yearly"
+
+    private fun requiresV23(payment: PaymentEntity): Boolean = supportsV23(payment) || payment.interval_days != null
+
+    private fun validatePaymentForSnapshot(payment: PaymentEntity) {
+        require(payment.frequency in SUPPORTED_PAYMENT_RECURRENCES || payment.frequency in V23_PAYMENT_RECURRENCES || payment.frequency == "Yearly") {
+            "Bill recurrence \"${payment.frequency}\" is not supported for cross-platform vault export."
+        }
+        if (payment.frequency in V23_PAYMENT_RECURRENCES || payment.frequency == "Yearly") {
+            require(LedgerDate.parseIsoOrNull(payment.next_date) != null) {
+                "The ${payment.frequency} bill recurrence requires an explicit due date."
+            }
+        }
+        if (payment.frequency == "Custom") {
+            require(payment.interval_days != null && payment.interval_days in 1..730) {
+                "Custom bill intervals must be 1..730 days."
+            }
+        } else {
+            require(payment.interval_days == null) { "interval_days is only valid for Custom bill recurrences." }
+        }
     }
 
     private fun mapTransactionType(type: String): String = when (type.lowercase()) {

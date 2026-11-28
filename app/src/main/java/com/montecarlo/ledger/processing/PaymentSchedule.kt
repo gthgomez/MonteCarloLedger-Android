@@ -2,19 +2,23 @@ package com.montecarlo.ledger.processing
 
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import com.montecarlo.ledger.processing.RecurrenceMath
 
 object PaymentSchedule {
     val recurrenceOptions = listOf(
+        "One-time",
         "Weekly",
         "Bi-weekly",
         "Semi-monthly",
         "Monthly",
         "Bi-monthly",
         "Quarterly",
+        "Semiannual",
+        "Annual",
+        "Custom",
         "Yearly",
-        "One-time",
     )
 
     fun requiresExplicitDueDate(recurrence: String): Boolean {
@@ -26,34 +30,61 @@ object PaymentSchedule {
         recurrence: String,
         dueDay: Int?,
         dueDate: LocalDate?,
+        intervalDays: Int? = null,
     ): String? {
+        if (normalize(recurrence) == "custom" && (intervalDays == null || intervalDays !in 1..730)) return null
+        val anchorDay = dueDay ?: dueDate?.dayOfMonth ?: 1
         return when (normalize(recurrence)) {
             "monthly" -> {
                 val day = (dueDay ?: dueDate?.dayOfMonth ?: 1).coerceIn(1, 31)
                 var next = dueDate ?: run {
                     val thisMonth = today.withDayOfMonth(day.coerceAtMost(today.lengthOfMonth()))
-                    if (thisMonth >= today) thisMonth else RecurrenceMath.nextDate(thisMonth, recurrence, day)!!
+                    if (thisMonth >= today) thisMonth else RecurrenceMath.nextDate(thisMonth, recurrence, day, intervalDays)!!
                 }
                 while (next.isBefore(today)) {
-                    next = RecurrenceMath.nextDate(next, recurrence, day) ?: return next.toString()
+                    next = RecurrenceMath.nextDate(next, recurrence, day, intervalDays) ?: return null
                 }
                 next.toString()
             }
             "onetime" -> dueDate?.toString()
+            "custom" -> {
+                var next = dueDate ?: return null
+                if (next.isBefore(today)) {
+                    next = customDueOnOrAfter(next, today, intervalDays) ?: return null
+                }
+                next.toString()
+            }
             else -> {
                 var next = dueDate ?: return null
+                if (normalize(recurrence) == "semimonthly") {
+                    next = firstSemiMonthlyOnOrAfter(next, anchorDay)
+                }
                 while (next.isBefore(today)) {
-                    next = RecurrenceMath.nextDate(next, recurrence, dueDay ?: next.dayOfMonth)
-                        ?: return next.toString()
+                    next = RecurrenceMath.nextDate(next, recurrence, anchorDay, intervalDays) ?: return null
                 }
                 next.toString()
             }
         }
     }
 
+    /** Efficiently advances a persisted Custom cadence without walking every missed date. */
+    fun customDueOnOrAfter(start: LocalDate, target: LocalDate, intervalDays: Int?): LocalDate? {
+        if (intervalDays == null || intervalDays !in 1..730) return null
+        if (!start.isBefore(target)) return start
+        val interval = intervalDays.toLong()
+        val elapsedDays = ChronoUnit.DAYS.between(start, target)
+        val steps = (elapsedDays + interval - 1) / interval
+        return start.plusDays(steps * interval)
+    }
+
     /** An empty stored date is reserved for an imported monthly day rule. */
     fun firstDueInOrBeforeWindow(recurrence: String, dueDay: Int?, storedDate: String, asOf: LocalDate): LocalDate? {
-        if (storedDate.isNotEmpty()) return com.montecarlo.ledger.util.LedgerDate.parseIsoOrNull(storedDate)
+        if (storedDate.isNotEmpty()) {
+            val start = com.montecarlo.ledger.util.LedgerDate.parseIsoOrNull(storedDate) ?: return null
+            return if (normalize(recurrence) == "semimonthly") {
+                firstSemiMonthlyOnOrAfter(start, dueDay ?: start.dayOfMonth)
+            } else start
+        }
         if (normalize(recurrence) != "monthly" || dueDay == null || dueDay !in 1..31) return null
         val thisMonth = asOf.withDayOfMonth(minOf(dueDay, asOf.lengthOfMonth()))
         return if (thisMonth >= asOf) thisMonth else RecurrenceMath.nextDate(thisMonth, recurrence, dueDay)
@@ -63,6 +94,7 @@ object PaymentSchedule {
         recurrence: String,
         dayOfMonth: Int? = null,
         nextDate: String? = null,
+        intervalDays: Int? = null,
     ): String {
         return when (normalize(recurrence)) {
             "weekly" -> "Every week"
@@ -71,7 +103,9 @@ object PaymentSchedule {
             "monthly" -> dayOfMonth?.let { "Monthly on the ${ordinalSuffix(it.coerceIn(1, 31))}" } ?: "Monthly"
             "bimonthly" -> "Every 2 months"
             "quarterly" -> "Every 3 months"
-            "annually", "yearly" -> "Yearly"
+            "semiannual", "semiannually" -> "Every 6 months"
+            "annual", "annually", "yearly" -> "Yearly"
+            "custom" -> intervalDays?.let { "Every $it days" } ?: "Custom interval"
             "onetime" -> nextDate?.let {
                 val parsed = runCatching { LocalDate.parse(it) }.getOrNull()
                 if (parsed != null) {
@@ -97,6 +131,19 @@ object PaymentSchedule {
             else -> "th"
         }
         return "$value$suffix"
+    }
+
+    private fun firstSemiMonthlyOnOrAfter(start: LocalDate, anchorDay: Int): LocalDate {
+        val monthDays = if (anchorDay < 15) listOf(1, 15) else listOf(15, start.lengthOfMonth())
+        monthDays.asSequence()
+            .map { start.withDayOfMonth(minOf(it, start.lengthOfMonth())) }
+            .firstOrNull { !it.isBefore(start) }
+            ?.let { return it }
+        val nextMonth = start.plusMonths(1)
+        val nextDays = if (anchorDay < 15) listOf(1, 15) else listOf(15, nextMonth.lengthOfMonth())
+        return nextDays.asSequence()
+            .map { nextMonth.withDayOfMonth(minOf(it, nextMonth.lengthOfMonth())) }
+            .first { !it.isBefore(start) }
     }
 
     private val displayDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
