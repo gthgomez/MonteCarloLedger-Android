@@ -274,11 +274,9 @@ class LedgerRepositoryLinkIntegrityTest {
         assertEquals(15_000L, restored.amount_cents)
         assertEquals(1, restored.is_paid)
         assertEquals(20, restored.transaction_id)
-        val failure = runCatching {
-            repo.exportCrossPlatformVaultJson("2026-11-20T09:00:00Z")
-        }.exceptionOrNull()
-        assertTrue(failure is IllegalArgumentException)
-        assertTrue(failure?.message.orEmpty().contains("Use the encrypted Android backup"))
+        val exported = org.json.JSONObject(repo.exportCrossPlatformVaultJson("2026-11-20T09:00:00Z"))
+        assertEquals("2.3", exported.getString("version"))
+        assertEquals(15_000L, exported.getJSONArray("bill_occurrences").getJSONObject(0).getLong("amount_cents"))
         assertEquals(restored, repo.allBillOccurrences.first().single())
     }
 
@@ -577,5 +575,92 @@ class LedgerRepositoryLinkIntegrityTest {
         assertNull(db.transactionDao().getById(original.id))
         // A repeated delete with the same expected snapshot stays a no-op, not an error.
         repo.deleteTransaction(current, expectedOriginal = current)
+    }
+
+    @Test
+    fun restoresV23CustomScheduleAndOccurrenceAmountOverrideWithoutChangingIds() = runBlocking {
+        val json = """
+            {
+              "version":"2.3","updated_at":"stamp","current_balance_cents":-1700,
+              "incomes":[],
+              "payments":[{"id":7,"name":"Custom bill","amount_cents":2500,"recurrence":"Custom","due_date":"2026-12-10","interval_days":45,"is_auto_withdraw":false},{"id":8,"name":"Monthly debt payment","amount_cents":2000,"recurrence":"Monthly","due_day":10,"due_date":"2026-12-10","is_auto_withdraw":false}],
+              "transactions":[{"id":30,"amount_cents":-1700,"category":"bills","type":"Expense","date":"2026-12-10","description":"Settled amount"}],
+              "bill_occurrences":[{"id":99,"payment_id":7,"due_date":"2026-12-10","paid":true,"transaction_id":30,"original_due_date":"2026-12-10","is_user_modified":false,"amount_cents":1700}],
+              "liabilities":[{"id":"debt-41","name":"Linked debt","balance_cents":50000,"apr_basis_points":1200,"min_payment_cents":1000,"kind":"credit_card","due_day_of_month":10,"is_active":true,"linked_payment_id":8}]
+            }
+        """.trimIndent()
+
+        repo.restoreCrossPlatformVaultJson(json)
+
+        val payment = db.paymentDao().getById(7)!!
+        assertEquals("Custom", payment.frequency)
+        assertEquals(45, payment.interval_days)
+        val occurrence = db.billOccurrenceDao().getById(99)!!
+        assertEquals(1_700L, occurrence.amount_cents)
+        assertEquals(30, occurrence.transaction_id)
+        assertEquals(8, db.debtDao().getAll().first().single().linkedPaymentId)
+        assertEquals("99", org.json.JSONObject(repo.exportCrossPlatformVaultJson("stamp"))
+            .getJSONArray("bill_occurrences").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun v22RejectsV23OccurrenceAmountExtensionBeforeReplacingRows() = runBlocking {
+        db.paymentDao().insert(monthlyPayment())
+        val json = """
+            {
+              "version":"2.2","updated_at":"stamp","current_balance_cents":0,
+              "incomes":[],"payments":[],"transactions":[],
+              "bill_occurrences":[{"id":"1","payment_id":"1","due_date":"2026-03-15","paid":false,"amount_cents":10000}],
+              "liabilities":[]
+            }
+        """.trimIndent()
+        val failure = runCatching { repo.restoreCrossPlatformVaultJson(json) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("Synthetic card bill", db.paymentDao().getById(1)?.name)
+    }
+
+    @Test
+    fun reschedulePreservesNativeAmountAndAllowsCoincidentNativeDestination() = runBlocking {
+        db.paymentDao().insert(monthlyPayment())
+        val moved = occurrence(
+            id = 10, amountCents = 12_345L, paid = false,
+            dueDate = "2026-03-15", originalDueDate = "2026-03-15", modified = false,
+        )
+        val destination = occurrence(
+            id = 11, amountCents = 10_000L, paid = false,
+            dueDate = "2026-03-20", originalDueDate = "2026-03-20", modified = false,
+        )
+        db.billOccurrenceDao().insert(moved)
+        db.billOccurrenceDao().insert(destination)
+
+        repo.rescheduleBillOccurrence(10, "2026-03-20")
+        val saved = db.billOccurrenceDao().getById(10)!!
+        assertEquals("2026-03-20", saved.due_date)
+        assertEquals("2026-03-15", saved.original_due_date)
+        assertEquals(12_345L, saved.amount_cents)
+    }
+
+    @Test
+    fun deletingBillWithPaidHistoryFailsWithoutRemovingItsReceipt() = runBlocking {
+        val payment = monthlyPayment()
+        db.paymentDao().insert(payment)
+        db.transactionDao().insert(expense(20))
+        db.billOccurrenceDao().insert(
+            occurrence(
+                id = 21,
+                paymentId = payment.id,
+                amountCents = payment.amount_cents,
+                transactionId = 20,
+                paid = true,
+            ),
+        )
+
+        val failure = runCatching { repo.deletePayment(payment) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertNotNull(db.paymentDao().getById(payment.id))
+        assertNotNull(db.transactionDao().getById(20))
+        assertEquals(20, db.billOccurrenceDao().getById(21)?.transaction_id)
+        assertEquals(1, db.billOccurrenceDao().getById(21)?.is_paid)
     }
 }

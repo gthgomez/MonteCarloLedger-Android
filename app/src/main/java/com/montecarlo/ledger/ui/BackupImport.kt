@@ -84,8 +84,8 @@ private fun JsonObject.toIncomeEntity(): IncomeEntity =
         payType = optStr("payType").ifBlank { "FLAT" },
     )
 
-private fun JsonObject.toPaymentEntity(): PaymentEntity =
-    PaymentEntity(
+private fun JsonObject.toPaymentEntity(): PaymentEntity {
+    val payment = PaymentEntity(
         id = intOr("id"),
         name = str("name"),
         amount_cents = longOr("amount_cents"),
@@ -94,7 +94,14 @@ private fun JsonObject.toPaymentEntity(): PaymentEntity =
         next_date = str("next_date"),
         is_active = if (optBool("is_active", true)) 1 else 0,
         isAutoWithdraw = optBool("isAutoWithdraw", false),
+        interval_days = nullableInt("interval_days"),
     )
+    require(
+        if (payment.frequency == "Custom") payment.interval_days != null && payment.interval_days in 1..730
+        else payment.interval_days == null
+    ) { "Backup bill interval_days is only valid for Custom schedules from 1 to 730 days." }
+    return payment
+}
 
 private fun JsonObject.toTransactionEntity(): TransactionEntity =
     TransactionEntity(

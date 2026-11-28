@@ -111,6 +111,52 @@ class ContractScenarioBridgeTest {
     }
 
     @Test
+    fun customBillsExpandIntoDatedEventsAndSuppressTheirOriginalSlot() {
+        val custom = payment(5, frequency = "Custom", nextDate = "2026-01-01").copy(interval_days = 45)
+        val skipped = BillOccurrenceEntity(
+            id = 50,
+            payment_id = custom.id,
+            due_date = "2026-02-15",
+            amount_cents = 10_000,
+            is_paid = 1,
+            original_due_date = "2026-02-15",
+        )
+        val events = ContractEngine.inWindowBaseEvents(
+            build(payments = listOf(custom), occurrences = listOf(skipped), horizonDays = 100),
+        ).filter { it.id?.startsWith("custom-payment-") == true }
+        assertEquals(
+            listOf(LocalDate.parse("2026-01-01"), LocalDate.parse("2026-04-01")),
+            events.map { it.date },
+        )
+    }
+
+    @Test
+    fun persistedOccurrenceOverrideReplacesTemplateAndReducesLinkedDebtCoverage() {
+        val bill = payment(
+            id = 7, amountCents = 5_000L, frequency = "Monthly", dayOfMonth = 15,
+            nextDate = "2026-01-15",
+        )
+        val occurrence = BillOccurrenceEntity(
+            id = 71, payment_id = bill.id, due_date = "2026-01-15", amount_cents = 2_000L,
+            is_paid = 0, original_due_date = "2026-01-15", is_user_modified = 0,
+        )
+        val debt = DebtEntity(
+            id = 18, name = "Loan", balanceCents = 100_000L, aprBasisPoints = 0,
+            minimumPaymentCents = 3_000L, dueDayOfMonth = 15, linkedPaymentId = bill.id,
+        )
+        val events = ContractEngine.inWindowBaseEvents(
+            build(
+                payments = listOf(bill), debts = listOf(debt), occurrences = listOf(occurrence),
+                startDate = asOf, horizonDays = 30,
+            ),
+        )
+        assertEquals(
+            listOf(LocalDate.of(2026, 1, 15) to -2_000L, LocalDate.of(2026, 1, 15) to -1_000L),
+            events.map { it.date to it.amountCents }.sortedBy { it.second },
+        )
+    }
+
+    @Test
     fun onlyAnExplicitActiveBillLinkReplacesTheEstimatedDebtSchedule() {
         val bill = payment(id = 7, amountCents = 30_000L, dayOfMonth = 10, nextDate = "2026-01-10")
         val debt = DebtEntity(

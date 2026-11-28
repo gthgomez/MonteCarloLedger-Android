@@ -77,6 +77,9 @@ interface BillOccurrenceDao {
     @Query("SELECT COUNT(*) FROM bill_occurrences WHERE payment_id = :paymentId AND due_date = :dueDate")
     suspend fun countForPaymentOnDate(paymentId: Int, dueDate: String): Int
 
+    @Query("SELECT COUNT(*) FROM bill_occurrences WHERE payment_id = :paymentId AND due_date = :dueDate AND id != :excludingId")
+    suspend fun countForPaymentOnDateExcluding(paymentId: Int, dueDate: String, excludingId: Int): Int
+
     @Query(
         "SELECT COUNT(*) FROM bill_occurrences " +
             "WHERE payment_id = :paymentId AND COALESCE(original_due_date, due_date) = :scheduleDate"

@@ -202,7 +202,8 @@ private fun buildBillTimelineEntries(
                     PaymentSchedule.recurrenceSummary(
                         recurrence = it.frequency,
                         dayOfMonth = it.day_of_month,
-                        nextDate = it.next_date
+                        nextDate = it.next_date,
+                        intervalDays = it.interval_days,
                     )
                 } ?: "Bill occurrence",
                 isMissingPayment = payment == null
@@ -461,7 +462,8 @@ private fun PaymentCard(
                         PaymentSchedule.recurrenceSummary(
                             recurrence = payment.frequency,
                             dayOfMonth = payment.day_of_month,
-                            nextDate = payment.next_date
+                            nextDate = payment.next_date,
+                            intervalDays = payment.interval_days,
                         )
                     }",
                     style = MaterialTheme.typography.bodyMedium,

@@ -128,6 +128,7 @@ private fun PaymentEntity.toJsonElement(): JsonObject = buildJsonObject {
     put("next_date", next_date)
     put("is_active", is_active == 1)
     put("isAutoWithdraw", isAutoWithdraw)
+    interval_days?.let { put("interval_days", it) }
 }
 
 private fun TransactionEntity.toJsonElement(): JsonObject = buildJsonObject {

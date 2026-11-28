@@ -55,11 +55,12 @@ class BackupRoundTripTest {
                     id = 2,
                     name = "Rent",
                     amount_cents = 100_000L,
-                    frequency = "Monthly",
-                    day_of_month = 1,
+                    frequency = "Custom",
+                    day_of_month = null,
                     next_date = "2026-09-01",
                     is_active = 1,
                     isAutoWithdraw = true,
+                    interval_days = 45,
                 )
             ),
             transactions = listOf(
@@ -82,7 +83,7 @@ class BackupRoundTripTest {
                     id = 4,
                     payment_id = 2,
                     due_date = "2026-05-01",
-                    amount_cents = 100_000L,
+                    amount_cents = 98_765L,
                     is_paid = 0,
                     transaction_id = null,
                     created_at = "2026-04-20T10:00:00",
@@ -139,7 +140,9 @@ class BackupRoundTripTest {
         assertEquals("HOURLY", income.payType)
 
         val payment = snapshot.payments.single()
-        assertEquals(1, payment.day_of_month)
+        assertEquals("Custom", payment.frequency)
+        assertNull(payment.day_of_month)
+        assertEquals(45, payment.interval_days)
         assertTrue(payment.isAutoWithdraw)
 
         val txn = snapshot.transactions.single()
@@ -152,6 +155,7 @@ class BackupRoundTripTest {
 
         val occurrence = snapshot.billOccurrences.single()
         assertNull(occurrence.transaction_id)
+        assertEquals(98_765L, occurrence.amount_cents)
         assertEquals(1, occurrence.is_user_modified)
 
         assertEquals("50000", snapshot.settings.first { it.key == "starting_balance" }.value)

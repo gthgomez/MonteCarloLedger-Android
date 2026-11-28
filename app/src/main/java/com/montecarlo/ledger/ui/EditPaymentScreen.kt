@@ -51,6 +51,7 @@ fun EditPaymentScreen(
     var name by remember { mutableStateOf(payment.name) }
     var amountDollars by remember { mutableStateOf(centsToDollarInputString(payment.amount_cents)) }
     var recurrence by remember { mutableStateOf(payment.frequency) }
+    var intervalDaysText by remember { mutableStateOf(payment.interval_days?.toString() ?: "30") }
     var dueDateText by remember { mutableStateOf(payment.next_date) }
     var isAutoWithdraw by remember { mutableStateOf(payment.isAutoWithdraw) }
     var errorMessage by remember { mutableStateOf("") }
@@ -133,6 +134,16 @@ fun EditPaymentScreen(
             }
         }
 
+        if (recurrence == "Custom") {
+            OutlinedTextField(
+                value = intervalDaysText,
+                onValueChange = { intervalDaysText = it.filter(Char::isDigit); errorMessage = "" },
+                label = { Text("Repeat every (days)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Custom bill interval days" },
+            )
+        }
+
         ScheduleDatePickerField(
             label = "Next due date",
             dateText = dueDateText,
@@ -169,17 +180,20 @@ fun EditPaymentScreen(
                     }
                     val validation = DomainRules.validatePaymentSign(cents)
                     val dueDate = LedgerDate.parseIsoOrNull(dueDateText)
+                    val intervalDays = if (recurrence == "Custom") intervalDaysText.toIntOrNull() else null
                     val keepRule = payment.next_date.isEmpty() && dueDateText.isEmpty() &&
                         recurrence == "Monthly" && payment.day_of_month != null
                     val dueDay = if (keepRule) payment.day_of_month
                         else dueDate?.takeIf { recurrence.usesMonthlyAnchor() }?.dayOfMonth
                     if (validation.isFailure) {
                         errorMessage = validation.exceptionOrNull()?.message ?: "Invalid amount"
+                    } else if (recurrence == "Custom" && (intervalDays == null || intervalDays !in 1..730)) {
+                        errorMessage = "Enter an interval from 1 to 730 days"
                     } else if (dueDate == null && !keepRule) {
                         errorMessage = "Enter a valid next due date"
                     } else {
                         val today = LocalDate.now()
-                        val nextDate = if (keepRule) "" else PaymentSchedule.resolveNextPaymentDate(today, recurrence, dueDay, dueDate)
+                        val nextDate = if (keepRule) "" else PaymentSchedule.resolveNextPaymentDate(today, recurrence, dueDay, dueDate, intervalDays)
                         if (nextDate == null) {
                             errorMessage = "Enter a valid next due date"
                         } else {
@@ -190,7 +204,8 @@ fun EditPaymentScreen(
                                     frequency = recurrence,
                                     day_of_month = dueDay,
                                     next_date = nextDate,
-                                    isAutoWithdraw = isAutoWithdraw
+                                    isAutoWithdraw = isAutoWithdraw,
+                                    interval_days = intervalDays,
                                 )
                             )
                         }
@@ -211,5 +226,5 @@ fun EditPaymentScreen(
 }
 
 private fun String.usesMonthlyAnchor(): Boolean {
-    return lowercase().replace(" ", "").replace("-", "") in setOf("monthly", "bimonthly", "quarterly")
+    return lowercase().replace(" ", "").replace("-", "") in setOf("semimonthly", "monthly", "bimonthly", "quarterly", "semiannual", "annual", "yearly")
 }

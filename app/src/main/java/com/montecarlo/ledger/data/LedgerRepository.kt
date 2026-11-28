@@ -112,9 +112,12 @@ class LedgerRepository(private val db: AppDatabase) {
     }
     suspend fun deletePayment(entity: PaymentEntity) {
         db.withTransaction {
+            val occurrences = db.billOccurrenceDao().getForPayment(entity.id).first()
+            require(occurrences.none { it.is_paid != 0 }) {
+                "This bill has paid history and cannot be deleted."
+            }
             // Drop unpaid occurrences so the forecast/timeline does not keep orphan bills.
-            val unpaid = db.billOccurrenceDao().getForPayment(entity.id).first()
-                .filter { it.is_paid == 0 }
+            val unpaid = occurrences.filter { it.is_paid == 0 }
             unpaid.forEach { db.billOccurrenceDao().delete(it) }
             db.paymentDao().delete(entity)
         }
@@ -581,13 +584,20 @@ class LedgerRepository(private val db: AppDatabase) {
                 val ruleOnly = payment.next_date.isEmpty()
                 val freq = RecurrenceMath.normalizeFrequency(payment.frequency)
                 val isOneTime = freq == "onetime"
+                if (freq == "custom" && cursor.isBefore(lookback)) {
+                    cursor = com.montecarlo.ledger.processing.PaymentSchedule.customDueOnOrAfter(
+                        cursor, lookback, payment.interval_days,
+                    ) ?: throw IllegalArgumentException("Invalid custom payment interval.")
+                }
                 // MCD-0022 / bug B-07: anchor to the schedule's day, not the clamped cursor day.
-                val dayOfMonth = payment.day_of_month ?: cursor.dayOfMonth
+                val dayOfMonth = payment.day_of_month
+                    ?: LedgerDate.parseIsoOrNull(payment.next_date)?.dayOfMonth
+                    ?: cursor.dayOfMonth
                 db.billOccurrenceDao().deleteUnpaidForPaymentBetween(payment.id, lookback, horizon)
                 // Rewind cursor to cover the 30-day lookback window for recurring payments
                 if (!isOneTime && !ruleOnly) {
                     while (cursor.isAfter(lookback)) {
-                        val prev = RecurrenceMath.previousDate(cursor, payment.frequency, dayOfMonth) ?: break
+                        val prev = RecurrenceMath.previousDate(cursor, payment.frequency, dayOfMonth, payment.interval_days) ?: break
                         if (prev.isBefore(lookback)) break
                         cursor = prev
                     }
@@ -609,7 +619,7 @@ class LedgerRepository(private val db: AppDatabase) {
                             )
                         }
                     }
-                    cursor = RecurrenceMath.nextDate(cursor, payment.frequency, dayOfMonth) ?: break
+                    cursor = RecurrenceMath.nextDate(cursor, payment.frequency, dayOfMonth, payment.interval_days) ?: break
                 }
             }
             // Legacy repair for rows written before deleting a payment reopened its bill.
@@ -1273,7 +1283,7 @@ class LedgerRepository(private val db: AppDatabase) {
         return false
     }
 
-    /** Cross-platform vault snapshot (version 2.1/2.2) for optional cloud sync. */
+    /** Cross-platform vault snapshot (version 2.1/2.2/2.3) for optional cloud sync. */
     suspend fun exportCrossPlatformVaultJson(updatedAtIso: String): String = db.withTransaction {
         val debts = db.debtDao().getAll().first()
         CanonicalVaultMapper.validateLiabilities(debts)
@@ -1312,11 +1322,11 @@ class LedgerRepository(private val db: AppDatabase) {
         val remotePayloadCoreFingerprint = VaultSnapshotFingerprint.ofSnapshotJson(jsonText)
         val root = JSONObject(jsonText)
         val version = root.getString("version")
-        require(version == "2.0" || version == "2.1" || version == "2.2") { "Unsupported snapshot version: $version" }
-        validateVaultFields(root)
+        require(version == "2.0" || version == "2.1" || version == "2.2" || version == "2.3") { "Unsupported snapshot version: $version" }
+        validateVaultFields(root, version)
         val declaredBalance = root.vaultCents("current_balance_cents")
         val canonicalIds = buildCanonicalIdMapping(root)
-        val payments = root.getJSONArray("payments").toVaultPayments(canonicalIds)
+        val payments = root.getJSONArray("payments").toVaultPayments(canonicalIds, version)
         val paymentsById = payments.associateBy { it.id }
         require(paymentsById.size == payments.size) { "Snapshot payments has duplicate identifiers" }
         val paymentAmounts = paymentsById.mapValues { (_, payment) -> payment.amount_cents }
@@ -1330,7 +1340,7 @@ class LedgerRepository(private val db: AppDatabase) {
         transactions.forEach { DomainRules.validateTransactionSign(it.amount_cents, it.type) }
         val incomes = root.getJSONArray("incomes").toVaultIncomes(canonicalIds)
         val occurrences = root.getJSONArray("bill_occurrences").toVaultOccurrences(
-            paymentAmounts, transactions.associateBy { it.id }, canonicalIds,
+            paymentAmounts, transactions.associateBy { it.id }, canonicalIds, version,
         )
         val liabilities = if (root.has("liabilities")) root.getJSONArray("liabilities") else JSONArray()
         val linkedPaymentIds = HashSet<Int>()
@@ -1406,7 +1416,7 @@ class LedgerRepository(private val db: AppDatabase) {
                         aprBasisPoints = item.getInt("apr_basis_points"),
                         minimumPaymentCents = item.vaultCents("min_payment_cents"),
                         dueDayOfMonth = item.optInt("due_day_of_month", 1),
-                        linkedPaymentId = if (version == "2.2" && item.has("linked_payment_id") && !item.isNull("linked_payment_id")) {
+                        linkedPaymentId = if (version in setOf("2.2", "2.3") && item.has("linked_payment_id") && !item.isNull("linked_payment_id")) {
                             canonicalIds.local("payments", item.getString("linked_payment_id"))
                         } else {
                             null
@@ -1436,12 +1446,14 @@ class LedgerRepository(private val db: AppDatabase) {
         )
     }
 
-    private fun validateVaultFields(root: JSONObject) {
+    private fun validateVaultFields(root: JSONObject, version: String) {
         val rowFields = mapOf(
             "incomes" to setOf("id", "name", "amount_cents", "frequency", "last_payday", "next_payday", "expected_amount"),
-            "payments" to setOf("id", "name", "amount_cents", "recurrence", "due_day", "due_date", "is_auto_withdraw"),
+            "payments" to (setOf("id", "name", "amount_cents", "recurrence", "due_day", "due_date", "is_auto_withdraw") +
+                if (version == "2.3") setOf("interval_days") else emptySet()),
             "transactions" to setOf("id", "amount_cents", "category", "type", "date", "description"),
-            "bill_occurrences" to setOf("id", "payment_id", "due_date", "paid", "transaction_id", "original_due_date", "is_user_modified"),
+            "bill_occurrences" to (setOf("id", "payment_id", "due_date", "paid", "transaction_id", "original_due_date", "is_user_modified") +
+                if (version == "2.3") setOf("amount_cents") else emptySet()),
             "liabilities" to setOf(
                 "id", "name", "balance_cents", "apr_basis_points", "min_payment_cents", "kind",
                 "min_payment_percent_bps", "min_payment_floor_cents", "due_day_of_month", "is_active", "linked_payment_id",
@@ -1511,10 +1523,23 @@ class LedgerRepository(private val db: AppDatabase) {
         }
     }
 
-    private fun JSONArray.toVaultPayments(ids: CanonicalIdMapping): List<PaymentEntity> = buildList {
+    private fun JSONArray.toVaultPayments(ids: CanonicalIdMapping, version: String): List<PaymentEntity> = buildList {
         for (index in 0 until length()) {
             val obj = getJSONObject(index)
             val frequency = obj.getString("recurrence")
+            val v23Frequencies = setOf("Semi-monthly", "Bi-monthly", "Quarterly", "Semiannual", "Annual", "Custom")
+            val legacyFrequencies = setOf("Monthly", "One-time", "Weekly", "Bi-weekly")
+            require(frequency in legacyFrequencies || (version == "2.3" && frequency in v23Frequencies)) {
+                "Snapshot version $version does not support bill recurrence $frequency."
+            }
+            val intervalDays = if (version == "2.3" && obj.has("interval_days")) {
+                val raw = obj.get("interval_days")
+                require(raw is Int && raw in 1..730) { "Custom bill interval must be an integer from 1 to 730." }
+                raw
+            } else null
+            require((frequency == "Custom") == (intervalDays != null)) {
+                "interval_days is required only for Custom bill recurrences."
+            }
             val dueDay = if (obj.isNull("due_day")) null else {
                 val day = obj.get("due_day")
                 require(day is Int && day in 1..31) { "Invalid vault bill due day." }
@@ -1533,6 +1558,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     day_of_month = dueDay,
                     next_date = dueDate,
                     isAutoWithdraw = obj.optBoolean("is_auto_withdraw", true),
+                    interval_days = intervalDays,
                 ),
             )
         }
@@ -1558,8 +1584,10 @@ class LedgerRepository(private val db: AppDatabase) {
         paymentAmounts: Map<Int, Long>,
         transactions: Map<Int, TransactionEntity>,
         ids: CanonicalIdMapping,
+        version: String,
     ): List<BillOccurrenceEntity> = buildList {
         val occupiedSlots = HashSet<Pair<Int, String>>()
+        val occupiedDates = HashSet<Pair<Int, String>>()
         val linkedTransactions = HashSet<Int>()
         for (index in 0 until length()) {
             val obj = getJSONObject(index)
@@ -1567,6 +1595,9 @@ class LedgerRepository(private val db: AppDatabase) {
                 ?: throw IllegalArgumentException("bill_occurrences[$index] references unknown payment_id")
             val dueDate = obj.vaultDate("due_date").toString()
             val originalDueDate = if (obj.isNull("original_due_date")) dueDate else obj.vaultDate("original_due_date").toString()
+            require(occupiedDates.add(paymentId to dueDate)) {
+                "bill_occurrences has duplicate due dates for payment_id ${obj.getString("payment_id")}."
+            }
             require(occupiedSlots.add(paymentId to originalDueDate)) {
                 "bill_occurrences has duplicate original slot for payment_id ${obj.getString("payment_id")}"
             }
@@ -1580,8 +1611,13 @@ class LedgerRepository(private val db: AppDatabase) {
             require(modified == null || modified is Boolean) {
                 "bill_occurrences[$index].is_user_modified must be a boolean"
             }
-            val amount = paymentAmounts[paymentId]
+            val scheduleAmount = paymentAmounts[paymentId]
                 ?: throw IllegalArgumentException("bill_occurrences[$index] references an unknown payment")
+            val amount = if (version == "2.3" && obj.has("amount_cents")) {
+                obj.vaultCents("amount_cents").also {
+                    require(it > 0L) { "bill_occurrences[$index].amount_cents must be positive." }
+                }
+            } else scheduleAmount
             if (transactionId != null) {
                 require(linkedTransactions.add(transactionId)) {
                     "bill_occurrences[$index] reuses a settling transaction"

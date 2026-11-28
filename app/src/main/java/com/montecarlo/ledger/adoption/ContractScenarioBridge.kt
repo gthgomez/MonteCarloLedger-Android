@@ -15,6 +15,7 @@ import com.montecarlo.ledger.data.PaymentEntity
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.processing.MonteCarloCalibration
 import com.montecarlo.ledger.processing.RecurrenceMath
+import com.montecarlo.ledger.processing.PaymentSchedule
 import com.montecarlo.ledger.processing.ForecastEvent
 import com.montecarlo.ledger.sync.CanonicalVaultMapper
 import com.montecarlo.ledger.util.LedgerDate
@@ -133,6 +134,35 @@ object ContractScenarioBridge {
         }
         activePayments.forEach { payment ->
             val category = inputs.paymentCategories[payment.id]
+            if (payment.frequency == "Custom") {
+                val intervalDays = payment.interval_days
+                    ?: throw IllegalArgumentException("Custom bill ${payment.id} is missing interval_days.")
+                require(intervalDays in 1..730) { "Custom bill intervals must be 1..730 days." }
+                var due = LedgerDate.parseIsoOrNull(payment.next_date)
+                    ?: throw IllegalArgumentException("Custom bill ${payment.id} needs a valid due date.")
+                due = PaymentSchedule.customDueOnOrAfter(due, inputs.asOf, intervalDays)
+                    ?: throw IllegalArgumentException("Custom bill ${payment.id} has an invalid interval.")
+                while (due < endExclusive) {
+                    val slot = payment.id to due.toString()
+                    if (!due.isBefore(inputs.asOf) && slot !in suppressed) {
+                        explicit.add(
+                            ContractEvent(
+                                id = "custom-payment-${payment.id}-$due",
+                                name = payment.name,
+                                date = due,
+                                amountCents = -abs(payment.amount_cents),
+                                type = "expense",
+                                sequence = null,
+                                inputIndex = inputIndex++,
+                                category = category,
+                            ),
+                        )
+                    }
+                    due = RecurrenceMath.nextDate(due, payment.frequency, payment.day_of_month, intervalDays)
+                        ?: break
+                }
+                return@forEach
+            }
             buildPaymentRecurrence(payment, inputs.asOf, endExclusive, suppressed, category)?.let {
                 recurrences.add(it.recurrence)
                 exclusions.addAll(it.exclusions)
@@ -394,7 +424,9 @@ object ContractScenarioBridge {
             amountCents = amount,
             frequency = frequency,
             startDate = start,
-            anchorDay = payment.day_of_month ?: start.dayOfMonth,
+            anchorDay = payment.day_of_month
+                ?: LedgerDate.parseIsoOrNull(payment.next_date)?.dayOfMonth
+                ?: start.dayOfMonth,
             endDate = null,
             expectedAmountCents = null,
             category = category,

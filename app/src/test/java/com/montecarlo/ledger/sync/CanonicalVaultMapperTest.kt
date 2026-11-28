@@ -1,7 +1,9 @@
 package com.montecarlo.ledger.sync
 
 import com.montecarlo.ledger.data.DebtEntity
+import com.montecarlo.ledger.data.BillOccurrenceEntity
 import com.montecarlo.ledger.data.PaymentEntity
+import com.montecarlo.ledger.data.TransactionEntity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -88,5 +90,84 @@ class CanonicalVaultMapperTest {
             snapshot(listOf(debt(1, linkedPaymentId = 7)), listOf(bill.copy(is_active = 0)))
         }.exceptionOrNull()
         assertTrue(inactive is IllegalArgumentException)
+    }
+
+    @Test
+    fun newSchedulesAndNativeOccurrenceAmountsEmitV23WithoutLosingIds() {
+        val custom = bill.copy(frequency = "Custom", interval_days = 45, next_date = "2027-01-24")
+        val occurrence = BillOccurrenceEntity(
+            id = 99, payment_id = custom.id, due_date = "2026-12-10", amount_cents = 1_700,
+            is_paid = 1, transaction_id = 30, original_due_date = "2026-12-10",
+        )
+        val transaction = TransactionEntity(
+            id = 30, description = "Adjusted bill", amount_cents = -1_700, date = "2026-12-10",
+            type = "expense", category = "bills",
+        )
+        val root = Json.parseToJsonElement(
+            CanonicalVaultMapper.buildSnapshot(
+                ledgerBalanceCents = -1_700, incomes = emptyList(), payments = listOf(custom),
+                transactions = listOf(transaction), occurrences = listOf(occurrence), debts = emptyList(),
+                updatedAtIso = "2026-11-28T00:00:00Z",
+            ).toString(),
+        ).jsonObject
+        assertEquals("2.3", root.getValue("version").toString().trim('"'))
+        val payment = root.getValue("payments").jsonArray.single().jsonObject
+        assertEquals("Custom", payment.getValue("recurrence").toString().trim('"'))
+        assertEquals("45", payment.getValue("interval_days").toString())
+        val row = root.getValue("bill_occurrences").jsonArray.single().jsonObject
+        assertEquals("99", row.getValue("id").toString().trim('"'))
+        assertEquals("1700", row.getValue("amount_cents").toString())
+        assertEquals("30", row.getValue("transaction_id").toString().trim('"'))
+    }
+
+    @Test
+    fun v23RetainsV22DebtLinkAndInactiveLiabilityFields() {
+        val custom = bill.copy(id = 8, frequency = "Custom", interval_days = 45, next_date = "2027-01-24")
+        val root = snapshot(
+            listOf(debt(1, linkedPaymentId = 7), debt(2, active = false)),
+            listOf(bill, custom),
+        )
+        assertEquals("2.3", root.getValue("version").toString().trim('"'))
+        val liabilities = root.getValue("liabilities").jsonArray.map { it.jsonObject }
+        assertEquals("7", liabilities[0].getValue("linked_payment_id").toString().trim('"'))
+        assertTrue(liabilities[0].getValue("is_active").toString().toBoolean())
+        assertFalse(liabilities[1].getValue("is_active").toString().toBoolean())
+    }
+
+    @Test
+    fun v23ScheduleAmountsAndCustomIntervalFailClosedWhenInvalid() {
+        val noInterval = runCatching {
+            CanonicalVaultMapper.buildSnapshot(
+                ledgerBalanceCents = 0L, incomes = emptyList(), payments = listOf(bill.copy(frequency = "Custom")),
+                transactions = emptyList(), occurrences = emptyList(), debts = emptyList(), updatedAtIso = "stamp",
+            )
+        }.exceptionOrNull()
+        assertTrue(noInterval is IllegalArgumentException)
+
+        val badOverride = runCatching {
+            CanonicalVaultMapper.buildSnapshot(
+                ledgerBalanceCents = 0L, incomes = emptyList(), payments = listOf(bill),
+                transactions = emptyList(),
+                occurrences = listOf(BillOccurrenceEntity(1, bill.id, "2026-12-10", 0L)),
+                debts = emptyList(), updatedAtIso = "stamp",
+            )
+        }.exceptionOrNull()
+        assertTrue(badOverride is IllegalArgumentException)
+    }
+
+    @Test
+    fun duplicateCurrentDueDatesFailBeforePortableSqliteRestore() {
+        val rows = listOf(
+            BillOccurrenceEntity(1, bill.id, "2026-12-10", bill.amount_cents, original_due_date = "2026-12-10"),
+            BillOccurrenceEntity(2, bill.id, "2026-12-10", bill.amount_cents, original_due_date = "2026-12-11"),
+        )
+        val failure = runCatching {
+            CanonicalVaultMapper.buildSnapshot(
+                ledgerBalanceCents = 0L, incomes = emptyList(), payments = listOf(bill),
+                transactions = emptyList(), occurrences = rows, debts = emptyList(), updatedAtIso = "stamp",
+            )
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertTrue(failure!!.message!!.contains("same due date"))
     }
 }

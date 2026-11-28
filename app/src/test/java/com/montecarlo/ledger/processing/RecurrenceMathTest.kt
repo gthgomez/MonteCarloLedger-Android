@@ -63,4 +63,43 @@ class RecurrenceMathTest {
         assertEquals(LocalDate.of(2025, 2, 28), yearLater)
         assertEquals(LocalDate.of(2028, 2, 29), fourYears)
     }
+
+    @Test
+    fun monthlyMultiplesAndSemiannualClampToTheConfiguredAnchor() {
+        val january31 = LocalDate.of(2026, 1, 31)
+        assertEquals(LocalDate.of(2026, 3, 31), RecurrenceMath.nextDate(january31, "Bi-monthly", 31))
+        assertEquals(LocalDate.of(2026, 4, 30), RecurrenceMath.nextDate(january31, "Quarterly", 31))
+        assertEquals(LocalDate.of(2026, 7, 31), RecurrenceMath.nextDate(january31, "Semiannual", 31))
+        assertEquals(LocalDate.of(2027, 1, 31), RecurrenceMath.nextDate(january31, "Annual", 31))
+    }
+
+    @Test
+    fun quarterlyClampingKeepsTheOriginalAnchorAcrossShortMonths() {
+        val january31 = LocalDate.of(2026, 1, 31)
+        val april = RecurrenceMath.nextDate(january31, "Quarterly", 31)
+        val july = RecurrenceMath.nextDate(april!!, "Quarterly", 31)
+        assertEquals(LocalDate.of(2026, 4, 30), april)
+        assertEquals(LocalDate.of(2026, 7, 31), july)
+        assertEquals(april, RecurrenceMath.previousDate(july!!, "Quarterly", 31))
+    }
+
+    @Test
+    fun semimonthlySupportsBothContractAnchorPairs() {
+        val firstAndFifteenth = LocalDate.of(2026, 1, 1)
+        assertEquals(LocalDate.of(2026, 1, 15), RecurrenceMath.nextDate(firstAndFifteenth, "Semi-monthly", 1))
+        assertEquals(LocalDate.of(2026, 2, 1), RecurrenceMath.nextDate(LocalDate.of(2026, 1, 15), "Semi-monthly", 1))
+
+        val fifteenthAndMonthEnd = LocalDate.of(2026, 1, 15)
+        assertEquals(LocalDate.of(2026, 1, 31), RecurrenceMath.nextDate(fifteenthAndMonthEnd, "Semi-monthly", 15))
+        assertEquals(LocalDate.of(2026, 2, 15), RecurrenceMath.nextDate(LocalDate.of(2026, 1, 31), "Semi-monthly", 15))
+        assertEquals(LocalDate.of(2026, 2, 28), RecurrenceMath.nextDate(LocalDate.of(2026, 2, 15), "Semi-monthly", 15))
+    }
+
+    @Test
+    fun customCadenceUsesValidatedIntervalDays() {
+        val base = LocalDate.of(2026, 1, 1)
+        assertEquals(LocalDate.of(2026, 2, 15), RecurrenceMath.nextDate(base, "Custom", customIntervalDays = 45))
+        assertEquals(LocalDate.of(2025, 11, 17), RecurrenceMath.previousDate(base, "Custom", customIntervalDays = 45))
+        assertEquals(null, RecurrenceMath.nextDate(base, "Custom", customIntervalDays = 0))
+    }
 }
