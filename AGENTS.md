@@ -4,6 +4,15 @@ Read [project context](docs/agent/PROJECT_CONTEXT.md), then touched source/tests
 All commands run from this repository root. Optional workspace policy cannot be a
 missing dependency.
 
+## Project memory
+
+For project intent or handoff context, look up `montecarlo-ledger` in the
+Engineering Knowledge System Project Registry and open its Start Here record
+when you have owner-authorized access, or use owner-provided portable context.
+Continue with repository guidance when neither is available. Verify current
+status against source and verification evidence.
+Return material findings and their evidence as a proposed handoff.
+
 ## Invariants
 
 - Use integer cents or explicit decimal precision for money; no floating-point
