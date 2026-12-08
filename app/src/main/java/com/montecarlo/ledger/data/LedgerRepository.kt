@@ -587,6 +587,11 @@ class LedgerRepository(private val db: AppDatabase) {
                 val isOneTime = freq == "onetime"
                 val usesDatedRecurrence = PaymentSchedule.usesPortableDatedRecurrence(payment.frequency)
                 val refreshStart = if (usesDatedRecurrence) today else lookback
+                if (usesDatedRecurrence) {
+                    // Earlier Android refreshes could synthesize slots before a dated rule started.
+                    // Portable imports have no Android creation timestamp, so keep those records.
+                    db.billOccurrenceDao().deleteGeneratedBeforeScheduleStart(payment.id, cursor.toString())
+                }
                 if (freq == "custom" && cursor.isBefore(refreshStart)) {
                     cursor = PaymentSchedule.customDueOnOrAfter(
                         cursor, refreshStart, payment.interval_days,

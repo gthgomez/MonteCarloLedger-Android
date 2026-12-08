@@ -71,6 +71,13 @@ interface BillOccurrenceDao {
     )
     suspend fun deleteUnpaidForPaymentBetween(paymentId: Int, start: LocalDate, end: LocalDate)
 
+    @Query(
+        "DELETE FROM bill_occurrences WHERE payment_id = :paymentId AND due_date < :start " +
+            "AND created_at IS NOT NULL AND original_due_date = due_date AND is_paid = 0 " +
+            "AND transaction_id IS NULL AND is_user_modified = 0 AND has_amount_override = 0"
+    )
+    suspend fun deleteGeneratedBeforeScheduleStart(paymentId: Int, start: String)
+
     @Query("SELECT COALESCE(SUM(amount_cents), 0) FROM bill_occurrences WHERE is_paid = 1 AND due_date BETWEEN :start AND :end")
     suspend fun getPaidAmountBetween(start: LocalDate, end: LocalDate): Long
 
