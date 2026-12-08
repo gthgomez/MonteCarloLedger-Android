@@ -11,6 +11,24 @@ import java.time.LocalDate
 
 class TimelineServiceTest {
 
+    @Test
+    fun customScheduleOnlyProjectsPastDueBillsFromSavedOccurrences() {
+        val today = LocalDate.of(2026, 8, 15)
+        val bill = PaymentEntity(
+            id = 1, name = "Gym", amount_cents = 5_000L,
+            frequency = "Custom", day_of_month = null, next_date = "2026-08-01", interval_days = 10,
+        )
+        val saved = BillOccurrenceEntity(
+            id = 3, payment_id = bill.id, due_date = "2026-08-11", amount_cents = 6_000L,
+        )
+
+        val projected = TimelineService.generateTimeline(emptyList(), listOf(bill), today, 15)
+        val withSaved = TimelineService.generateTimeline(emptyList(), listOf(bill), today, 15, listOf(saved))
+
+        assertEquals(listOf(LocalDate.of(2026, 8, 21) to 5_000L), projected.map { it.date to it.amount_cents })
+        assertEquals(listOf(today to 6_000L, LocalDate.of(2026, 8, 21) to 5_000L), withSaved.map { it.date to it.amount_cents })
+    }
+
     // ──────────────────────────────────────────────
     // Existing tests (preserved)
     // ──────────────────────────────────────────────

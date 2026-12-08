@@ -25,6 +25,13 @@ object PaymentSchedule {
         return normalize(recurrence) != "monthly"
     }
 
+    /** Vault 2.3 dated recurring schedules never invent unpaid history. */
+    fun usesPortableDatedRecurrence(recurrence: String): Boolean = when (normalize(recurrence)) {
+        "semimonthly", "bimonthly", "quarterly", "semiannual", "semiannually",
+        "annual", "annually", "yearly", "custom" -> true
+        else -> false
+    }
+
     fun resolveNextPaymentDate(
         today: LocalDate,
         recurrence: String,

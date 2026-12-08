@@ -10,6 +10,7 @@ import com.montecarlo.ledger.contract.ContractMoney
 import com.montecarlo.ledger.domain.Categories
 import com.montecarlo.ledger.domain.DomainRules
 import com.montecarlo.ledger.processing.CategoryRuleEngine
+import com.montecarlo.ledger.processing.PaymentSchedule
 import com.montecarlo.ledger.processing.RecurrenceMath
 import com.montecarlo.ledger.data.LedgerBackupSnapshot
 import com.montecarlo.ledger.security.SecretHash
@@ -578,24 +579,26 @@ class LedgerRepository(private val db: AppDatabase) {
             val horizon = today.plusDays(90)
             val payments = db.paymentDao().getActive().first()
             for (payment in payments) {
-                var cursor = com.montecarlo.ledger.processing.PaymentSchedule.firstDueInOrBeforeWindow(
+                var cursor = PaymentSchedule.firstDueInOrBeforeWindow(
                     payment.frequency, payment.day_of_month, payment.next_date, today,
                 ) ?: throw IllegalArgumentException("Invalid payment schedule.")
                 val ruleOnly = payment.next_date.isEmpty()
                 val freq = RecurrenceMath.normalizeFrequency(payment.frequency)
                 val isOneTime = freq == "onetime"
-                if (freq == "custom" && cursor.isBefore(lookback)) {
-                    cursor = com.montecarlo.ledger.processing.PaymentSchedule.customDueOnOrAfter(
-                        cursor, lookback, payment.interval_days,
+                val usesDatedRecurrence = PaymentSchedule.usesPortableDatedRecurrence(payment.frequency)
+                val refreshStart = if (usesDatedRecurrence) today else lookback
+                if (freq == "custom" && cursor.isBefore(refreshStart)) {
+                    cursor = PaymentSchedule.customDueOnOrAfter(
+                        cursor, refreshStart, payment.interval_days,
                     ) ?: throw IllegalArgumentException("Invalid custom payment interval.")
                 }
                 // MCD-0022 / bug B-07: anchor to the schedule's day, not the clamped cursor day.
                 val dayOfMonth = payment.day_of_month
                     ?: LedgerDate.parseIsoOrNull(payment.next_date)?.dayOfMonth
                     ?: cursor.dayOfMonth
-                db.billOccurrenceDao().deleteUnpaidForPaymentBetween(payment.id, lookback, horizon)
-                // Rewind cursor to cover the 30-day lookback window for recurring payments
-                if (!isOneTime && !ruleOnly) {
+                db.billOccurrenceDao().deleteUnpaidForPaymentBetween(payment.id, refreshStart, horizon)
+                // Keep the old lookback for legacy schedules, preserving saved past slots for dated rules.
+                if (!isOneTime && !ruleOnly && !usesDatedRecurrence) {
                     while (cursor.isAfter(lookback)) {
                         val prev = RecurrenceMath.previousDate(cursor, payment.frequency, dayOfMonth, payment.interval_days) ?: break
                         if (prev.isBefore(lookback)) break
@@ -603,7 +606,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     }
                 }
                 while (!cursor.isAfter(horizon)) {
-                    if (!cursor.isBefore(lookback)) {
+                    if (!cursor.isBefore(refreshStart)) {
                         val already = db.billOccurrenceDao().countForPaymentOnScheduleDate(payment.id, cursor.toString())
                         if (already == 0) {
                             db.billOccurrenceDao().insert(
@@ -918,12 +921,8 @@ class LedgerRepository(private val db: AppDatabase) {
             snapshot.incomes.forEach { db.incomeDao().insertIncome(it) }
             snapshot.payments.forEach { db.paymentDao().insert(it) }
             snapshot.transactions.forEach { db.transactionDao().insert(it) }
-            snapshot.billOccurrences.forEach { occurrence ->
-                val paymentAmount = snapshot.payments.firstOrNull { it.id == occurrence.payment_id }?.amount_cents
-                db.billOccurrenceDao().insert(
-                    occurrence.copy(has_amount_override = if (occurrence.amount_cents != paymentAmount) 1 else occurrence.has_amount_override)
-                )
-            }
+            // Keep the recorded amount and whether the backup explicitly pinned it.
+            snapshot.billOccurrences.forEach { db.billOccurrenceDao().insert(it) }
             // Old backups can contain a paid occurrence whose settling transaction was deleted by
             // an earlier build. Reopen only those missing links; paid/null skip rows stay untouched.
             db.billOccurrenceDao().reopenDanglingLinks()

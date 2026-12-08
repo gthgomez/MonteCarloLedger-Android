@@ -191,8 +191,10 @@ fun EditPaymentScreen(
                     val intervalDays = if (recurrence == "Custom") intervalDaysText.toIntOrNull() else null
                     val keepRule = payment.next_date.isEmpty() && dueDateText.isEmpty() &&
                         recurrence == "Monthly" && payment.day_of_month != null
-                    val dueDay = if (keepRule) payment.day_of_month
-                        else dueDate?.takeIf { recurrence.usesMonthlyAnchor() }?.dayOfMonth
+                    val scheduleUnchanged = recurrence == payment.frequency &&
+                        dueDateText == payment.next_date && intervalDays == payment.interval_days
+                    val dueDay = if (scheduleUnchanged || keepRule) payment.day_of_month
+                    else dueDate?.takeIf { recurrence.usesMonthlyAnchor() }?.dayOfMonth
                     if (validation.isFailure) {
                         errorMessage = validation.exceptionOrNull()?.message ?: "Invalid amount"
                     } else if (recurrence == "Custom" && (intervalDays == null || intervalDays !in 1..730)) {
@@ -201,7 +203,8 @@ fun EditPaymentScreen(
                         errorMessage = "Enter a valid next due date"
                     } else {
                         val today = LocalDate.now()
-                        val nextDate = if (keepRule) "" else PaymentSchedule.resolveNextPaymentDate(today, recurrence, dueDay, dueDate, intervalDays)
+                        val nextDate = if (scheduleUnchanged || keepRule) payment.next_date
+                        else PaymentSchedule.resolveNextPaymentDate(today, recurrence, dueDay, dueDate, intervalDays)
                         if (nextDate == null) {
                             errorMessage = "Enter a valid next due date"
                         } else {

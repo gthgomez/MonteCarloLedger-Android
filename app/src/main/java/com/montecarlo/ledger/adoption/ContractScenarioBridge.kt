@@ -240,6 +240,8 @@ object ContractScenarioBridge {
             }
         }
         inputs.billOccurrences.forEach { occurrence ->
+            // Skip suppresses the scheduled bill without posting a debt payment.
+            if (occurrence.is_paid != 0 && occurrence.transaction_id == null) return@forEach
             val payment = activePayments.firstOrNull { it.id == occurrence.payment_id }
                 ?.takeIf { it.amount_cents > 0L } ?: return@forEach
             val original = LedgerDate.parseIsoOrNull(occurrence.original_due_date ?: occurrence.due_date)
@@ -313,7 +315,7 @@ object ContractScenarioBridge {
                 if (!due.isBefore(endExclusive)) break
                 month = month.plusMonths(1)
                 // A current-month minimum whose due day has passed is still an outstanding
-                // obligation unless its linked bill occurrence records it as paid or moved.
+                // obligation unless a linked bill covers it in this period.
                 // Project it at the as-of date so it reduces available cash immediately.
                 val eventDate = maxOf(due, inputs.asOf)
 

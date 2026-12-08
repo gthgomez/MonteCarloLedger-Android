@@ -281,6 +281,23 @@ class LedgerRepositoryLinkIntegrityTest {
     }
 
     @Test
+    fun restoreAndPortableExportLeaveAGeneratedAmountUnpinned() = runBlocking {
+        repo.restoreBackup(
+            snapshot(
+                payments = listOf(monthlyPayment(amountCents = 12_000L)),
+                occurrences = listOf(occurrence(amountCents = 10_000L, paid = false)),
+            )
+        )
+
+        val restored = repo.allBillOccurrences.first().single()
+        assertEquals(10_000L, restored.amount_cents)
+        assertEquals(0, restored.has_amount_override)
+
+        val exported = org.json.JSONObject(repo.exportCrossPlatformVaultJson("2026-11-20T09:00:00Z"))
+        assertTrue(!exported.getJSONArray("bill_occurrences").getJSONObject(0).has("amount_cents"))
+    }
+
+    @Test
     fun vaultRoundTripRetainsMovedSkippedSlotWithoutCreatingCash() = runBlocking {
         repo.restoreBackup(
             snapshot(

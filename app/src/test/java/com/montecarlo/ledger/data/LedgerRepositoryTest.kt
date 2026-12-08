@@ -20,6 +20,37 @@ import com.montecarlo.ledger.data.OnboardingProgress
 class LedgerRepositoryTest {
 
     @Test
+    fun syncBillOccurrences_doesNotGenerateCustomDatesBeforeTheScheduleStarts() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val firstDue = LocalDate.now().plusDays(14)
+            val payment = PaymentEntity(
+                id = 1,
+                name = "Gym",
+                amount_cents = 5_000L,
+                frequency = "Custom",
+                day_of_month = null,
+                next_date = firstDue.toString(),
+                interval_days = 10,
+            )
+            db.paymentDao().insert(payment)
+            val repo = LedgerRepository(db)
+
+            repeat(2) { repo.syncBillOccurrences() }
+
+            val dates = db.billOccurrenceDao().getForPayment(payment.id).first().map { it.due_date }.sorted()
+            val expected = listOf(firstDue, firstDue.plusDays(10), firstDue.plusDays(20)).map(LocalDate::toString)
+            assertEquals(expected, dates.take(3))
+            assertTrue(dates.none { it < firstDue.toString() })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun syncBillOccurrences_refreshesFutureUnpaidOccurrencesWhenPaymentIsEdited() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)

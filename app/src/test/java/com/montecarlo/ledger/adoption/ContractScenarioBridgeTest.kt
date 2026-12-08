@@ -273,6 +273,7 @@ class ContractScenarioBridgeTest {
         )
         val paid = BillOccurrenceEntity(
             id = 71, payment_id = bill.id, due_date = "2026-01-15", amount_cents = 30_000L, is_paid = 1,
+            transaction_id = 1,
         )
         val scenario = build(
             payments = listOf(bill), debts = listOf(debt), occurrences = listOf(paid),
@@ -282,6 +283,30 @@ class ContractScenarioBridgeTest {
             listOf(LocalDate.parse("2026-01-25") to -30_000L),
             ContractEngine.inWindowBaseEvents(scenario).map { it.date to it.amountCents },
         )
+    }
+
+    @Test
+    fun skippingLinkedBillLeavesDebtMinimumUnpaid() {
+        val bill = payment(id = 7, amountCents = 30_000L, dayOfMonth = 28, nextDate = "2026-01-28")
+        val debt = DebtEntity(
+            id = 18, name = "Loan", balanceCents = 100_000L, aprBasisPoints = 0,
+            minimumPaymentCents = 30_000L, dueDayOfMonth = 15, linkedPaymentId = bill.id,
+        )
+        val skipped = BillOccurrenceEntity(
+            id = 71, payment_id = bill.id, due_date = "2026-01-28", amount_cents = 30_000L, is_paid = 1,
+        )
+        val scenario = build(
+            payments = listOf(bill), debts = listOf(debt), occurrences = listOf(skipped),
+            horizonDays = 31,
+        )
+
+        assertEquals(
+            listOf(LocalDate.parse("2026-01-15") to -30_000L),
+            ContractEngine.inWindowBaseEvents(scenario).map { it.date to it.amountCents },
+        )
+        val forecast = ContractRunner.run(scenario).forecast
+        assertEquals(70_000L, forecast.minimumBalanceCents)
+        assertEquals(70_000L, forecast.endingBalanceCents)
     }
 
     @Test
@@ -421,6 +446,7 @@ class ContractScenarioBridgeTest {
                     original_due_date = "2026-01-10",
                     amount_cents = bill.amount_cents,
                     is_paid = 1,
+                    transaction_id = 1,
                 ),
             ),
             debts = listOf(debt),
@@ -504,6 +530,7 @@ class ContractScenarioBridgeTest {
                     original_due_date = "2026-01-10",
                     amount_cents = 10_000L,
                     is_paid = 1,
+                    transaction_id = 1,
                 ),
             ),
             debts = listOf(debt),

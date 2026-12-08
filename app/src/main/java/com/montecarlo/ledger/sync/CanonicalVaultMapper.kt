@@ -101,8 +101,7 @@ object CanonicalVaultMapper {
         }
         val requiresV22 = debts.any { !it.isActive || it.linkedPaymentId != null }
         val requiresV23 = payments.any(::requiresV23) || occurrences.any { occurrence ->
-            occurrence.has_amount_override != 0 ||
-                paymentsById[occurrence.payment_id]?.let { occurrence.amount_cents != it.amount_cents } == true
+            occurrence.needsPortableAmount(paymentsById.getValue(occurrence.payment_id))
         }
         return buildJsonObject {
         put("version", when { requiresV23 -> "2.3"; requiresV22 -> "2.2"; else -> "2.1" })
@@ -177,8 +176,7 @@ object CanonicalVaultMapper {
                         // the edit flag. Both dates still identify the moved skipped slot.
                         put("is_user_modified", occ.is_user_modified != 0 &&
                             (occ.is_paid == 0 || occ.transaction_id != null))
-                        val payment = requireNotNull(paymentsById[occ.payment_id])
-                        if (occ.has_amount_override != 0 || occ.amount_cents != payment.amount_cents) {
+                        if (occ.needsPortableAmount(paymentsById.getValue(occ.payment_id))) {
                             put("amount_cents", occ.amount_cents)
                         }
                     },
@@ -235,6 +233,12 @@ object CanonicalVaultMapper {
                 "Change the schedule or export a backup until the contract adds this frequency."
         }
         return value
+    }
+
+    private fun BillOccurrenceEntity.needsPortableAmount(payment: PaymentEntity): Boolean {
+        if (has_amount_override != 0) return true
+        val savedOccurrence = transaction_id != null || (is_paid == 0 && is_user_modified != 0)
+        return savedOccurrence && amount_cents != payment.amount_cents
     }
 
     private fun mapPaymentRecurrence(value: String): String {

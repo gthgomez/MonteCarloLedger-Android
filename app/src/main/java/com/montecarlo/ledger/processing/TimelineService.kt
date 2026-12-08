@@ -108,9 +108,10 @@ object TimelineService {
         var currentDate = PaymentSchedule.firstDueInOrBeforeWindow(
             payment.frequency, payment.day_of_month, payment.next_date, startDate,
         ) ?: return emptyList()
+        val usesDatedRecurrence = PaymentSchedule.usesPortableDatedRecurrence(payment.frequency)
         if (RecurrenceMath.normalizeFrequency(payment.frequency) == "custom") {
             currentDate = PaymentSchedule.customDueOnOrAfter(
-                currentDate, startDate.minusDays(30), payment.interval_days,
+                currentDate, startDate, payment.interval_days,
             ) ?: return emptyList()
         }
         // MCD-0022 / bug B-07: keep the day-of-month anchor across clamped months.
@@ -118,10 +119,10 @@ object TimelineService {
             ?: LedgerDate.parseIsoOrNull(payment.next_date)?.dayOfMonth
             ?: currentDate.dayOfMonth
 
-        // Unpaid bills before the window still hit cash today (one-time and recurring).
+        // For dated rules, only saved occurrences can carry unpaid bills into this window.
         while (currentDate < startDate) {
             val key = Pair(payment.id, currentDate.toString())
-            if (key !in suppressedSet) {
+            if (!usesDatedRecurrence && key !in suppressedSet) {
                 events += ForecastEvent(
                     date = startDate,
                     description = payment.name,
