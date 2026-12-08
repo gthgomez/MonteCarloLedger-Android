@@ -11,6 +11,24 @@ import java.time.LocalDate
 
 class TimelineServiceTest {
 
+    @Test
+    fun customScheduleOnlyProjectsPastDueBillsFromSavedOccurrences() {
+        val today = LocalDate.of(2026, 8, 15)
+        val bill = PaymentEntity(
+            id = 1, name = "Gym", amount_cents = 5_000L,
+            frequency = "Custom", day_of_month = null, next_date = "2026-08-01", interval_days = 10,
+        )
+        val saved = BillOccurrenceEntity(
+            id = 3, payment_id = bill.id, due_date = "2026-08-11", amount_cents = 6_000L,
+        )
+
+        val projected = TimelineService.generateTimeline(emptyList(), listOf(bill), today, 15)
+        val withSaved = TimelineService.generateTimeline(emptyList(), listOf(bill), today, 15, listOf(saved))
+
+        assertEquals(listOf(LocalDate.of(2026, 8, 21) to 5_000L), projected.map { it.date to it.amount_cents })
+        assertEquals(listOf(today to 6_000L, LocalDate.of(2026, 8, 21) to 5_000L), withSaved.map { it.date to it.amount_cents })
+    }
+
     // ──────────────────────────────────────────────
     // Existing tests (preserved)
     // ──────────────────────────────────────────────
@@ -78,6 +96,36 @@ class TimelineServiceTest {
         assertTrue(events.any { it.type == "income" && it.date == LocalDate.of(2026, 5, 1) })
         assertTrue(events.any { it.type == "bill" && it.date == LocalDate.of(2026, 5, 5) })
         assertTrue(events.none { it.date >= startDate.plusDays(90) })
+    }
+
+    @Test
+    fun generateTimelineUsesPersistedUnmodifiedOccurrenceAmountOnce() {
+        val startDate = LocalDate.of(2026, 1, 1)
+        val payment = PaymentEntity(
+            id = 12,
+            name = "Edited bill",
+            amount_cents = 5_000L,
+            frequency = "Monthly",
+            day_of_month = 15,
+            next_date = "2026-02-15",
+        )
+        val occurrence = BillOccurrenceEntity(
+            id = 55,
+            payment_id = payment.id,
+            due_date = "2026-02-15",
+            amount_cents = 2_000L,
+            is_paid = 0,
+            original_due_date = "2026-02-15",
+            is_user_modified = 0,
+        )
+
+        val events = TimelineService.generateTimeline(
+            incomes = emptyList(), payments = listOf(payment), startDate = startDate,
+            daysAhead = 90, paidOccurrences = listOf(occurrence),
+        )
+        val slotEvents = events.filter { it.type == "bill" && it.date == LocalDate.of(2026, 2, 15) }
+        assertEquals(1, slotEvents.size)
+        assertEquals(2_000L, slotEvents.single().amount_cents)
     }
 
     @Test

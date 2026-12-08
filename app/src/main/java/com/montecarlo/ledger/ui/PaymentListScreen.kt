@@ -171,6 +171,7 @@ private data class BillTimelineEntry(
     val occurrenceId: Int,
     val paymentName: String,
     val dueDate: LocalDate,
+    val movedFrom: String?,
     val amountCents: Long,
     val isPaid: Boolean,
     val recurrenceLabel: String,
@@ -194,13 +195,15 @@ private fun buildBillTimelineEntries(
                 occurrenceId = occurrence.id,
                 paymentName = payment?.name ?: "Removed bill",
                 dueDate = dueDate,
+                movedFrom = occurrence.original_due_date?.takeUnless { it == occurrence.due_date },
                 amountCents = occurrence.amount_cents,
                 isPaid = occurrence.is_paid != 0,
                 recurrenceLabel = payment?.let {
                     PaymentSchedule.recurrenceSummary(
                         recurrence = it.frequency,
                         dayOfMonth = it.day_of_month,
-                        nextDate = it.next_date
+                        nextDate = it.next_date,
+                        intervalDays = it.interval_days,
                     )
                 } ?: "Bill occurrence",
                 isMissingPayment = payment == null
@@ -346,6 +349,13 @@ private fun BillTimelineRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isOverdue) GlassTokens.ErrorRed else GlassTokens.TextDim
                 )
+                entry.movedFrom?.let { originalDate ->
+                    Text(
+                        "Moved from ${originalDate.formatDateDisplay()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlassTokens.TextSecondary
+                    )
+                }
             }
 
             Column(
@@ -452,7 +462,8 @@ private fun PaymentCard(
                         PaymentSchedule.recurrenceSummary(
                             recurrence = payment.frequency,
                             dayOfMonth = payment.day_of_month,
-                            nextDate = payment.next_date
+                            nextDate = payment.next_date,
+                            intervalDays = payment.interval_days,
                         )
                     }",
                     style = MaterialTheme.typography.bodyMedium,

@@ -24,5 +24,6 @@ data class BillOccurrenceEntity(
     val transaction_id: Int? = null,
     val created_at: String? = null,
     val original_due_date: String? = null,
-    val is_user_modified: Int = 0
+    val is_user_modified: Int = 0,
+    val has_amount_override: Int = 0,
 )

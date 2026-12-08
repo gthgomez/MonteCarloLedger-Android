@@ -20,6 +20,76 @@ import com.montecarlo.ledger.data.OnboardingProgress
 class LedgerRepositoryTest {
 
     @Test
+    fun syncBillOccurrences_doesNotGenerateCustomDatesBeforeTheScheduleStarts() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val firstDue = LocalDate.now().plusDays(14)
+            val payment = PaymentEntity(
+                id = 1,
+                name = "Gym",
+                amount_cents = 5_000L,
+                frequency = "Custom",
+                day_of_month = null,
+                next_date = firstDue.toString(),
+                interval_days = 10,
+            )
+            db.paymentDao().insert(payment)
+            val repo = LedgerRepository(db)
+
+            repeat(2) { repo.syncBillOccurrences() }
+
+            val dates = db.billOccurrenceDao().getForPayment(payment.id).first().map { it.due_date }.sorted()
+            val expected = listOf(firstDue, firstDue.plusDays(10), firstDue.plusDays(20)).map(LocalDate::toString)
+            assertEquals(expected, dates.take(3))
+            assertTrue(dates.none { it < firstDue.toString() })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun syncBillOccurrences_removesOnlyGeneratedPreStartRowsForDatedSchedules() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val today = LocalDate.now()
+            val firstDue = today.plusDays(2)
+            val payment = PaymentEntity(
+                id = 1, name = "Gym", amount_cents = 5_000L,
+                frequency = "Custom", day_of_month = null, next_date = firstDue.toString(), interval_days = 10,
+            )
+            db.paymentDao().insert(payment)
+            val oldDue = firstDue.minusDays(10).toString()
+            val generated = BillOccurrenceEntity(
+                payment_id = payment.id, due_date = oldDue, original_due_date = oldDue,
+                amount_cents = 5_000L, created_at = today.minusDays(12).atStartOfDay().toString(),
+            )
+            val explicitDue = firstDue.minusDays(20).toString()
+            val importedDue = firstDue.minusDays(30).toString()
+            db.billOccurrenceDao().insert(generated)
+            db.billOccurrenceDao().insert(generated.copy(
+                due_date = explicitDue, original_due_date = explicitDue, has_amount_override = 1,
+            ))
+            db.billOccurrenceDao().insert(generated.copy(
+                due_date = importedDue, original_due_date = importedDue, created_at = null,
+            ))
+
+            repeat(2) { LedgerRepository(db).syncBillOccurrences() }
+
+            val dates = db.billOccurrenceDao().getForPayment(payment.id).first().map { it.due_date }
+            assertFalse(oldDue in dates)
+            assertTrue(listOf(explicitDue, importedDue, firstDue.toString()).all { it in dates })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun syncBillOccurrences_refreshesFutureUnpaidOccurrencesWhenPaymentIsEdited() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
@@ -209,7 +279,7 @@ class LedgerRepositoryTest {
             val repo = LedgerRepository(db)
             val today = LocalDate.now()
             val originalDue = today.plusDays(5)
-            val movedDue = today.plusDays(12)
+            val movedDue = originalDue.plusMonths(1)
             val payment = PaymentEntity(
                 id = 10,
                 name = "Internet",
@@ -231,13 +301,15 @@ class LedgerRepositoryTest {
 
             val updatedPayment = db.paymentDao().getById(payment.id)
             val occurrences = db.billOccurrenceDao().getForPayment(payment.id).first()
-            val movedOccurrence = occurrences.single { it.due_date == movedDue.toString() }
+            val movedOccurrence = occurrences.single { it.id == occurrence.id }
 
             assertEquals(originalDue.toString(), updatedPayment?.next_date)
             assertEquals(originalDue.dayOfMonth, updatedPayment?.day_of_month)
             assertEquals(originalDue.toString(), movedOccurrence.original_due_date)
+            assertEquals(movedDue.toString(), movedOccurrence.due_date)
             assertEquals(1, movedOccurrence.is_user_modified)
             assertFalse(occurrences.any { it.due_date == originalDue.toString() && it.is_paid == 0 })
+            assertEquals(2, occurrences.count { it.due_date == movedDue.toString() })
         } finally {
             db.close()
         }
