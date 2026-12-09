@@ -79,6 +79,22 @@ tasks.matching { it.name.contains("ComposeMapping") }.configureEach {
     enabled = false
 }
 
+// Because mergeReleaseComposeMapping is disabled above, R8 writes mapping.txt to
+// intermediates/mapping/release/minifyReleaseWithR8/mapping.txt without copying it to
+// outputs/mapping/release/mapping.txt, which :app:bundleRelease (:app:packageReleaseBundle) requires.
+tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach {
+    val intermediateMapping = layout.buildDirectory.file("intermediates/mapping/release/minifyReleaseWithR8/mapping.txt")
+    val outputMapping = layout.buildDirectory.file("outputs/mapping/release/mapping.txt")
+    doLast {
+        val src = intermediateMapping.get().asFile
+        if (src.isFile) {
+            val dst = outputMapping.get().asFile
+            dst.parentFile.mkdirs()
+            src.copyTo(dst, overwrite = true)
+        }
+    }
+}
+
 android {
     namespace = "com.montecarlo.ledger"
     compileSdk = 36
