@@ -302,7 +302,7 @@ private fun AppChrome(
     // rememberSaveable, not remember: showEncryptDialog restores after process death,
     // so the paired URI must too or the password dialog never reappears.
     var pendingBackupUri by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
-    var showDecryptDialog by remember { mutableStateOf<android.net.Uri?>(null) }
+    var showDecryptDialog by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
     var showCloudVaultDialog by rememberSaveable { mutableStateOf(false) }
     val csvMimeTypes = arrayOf(
