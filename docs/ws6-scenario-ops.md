@@ -51,15 +51,20 @@ December 20. Over 60 days with 200 runs, seed 7, ±10% bill variation, zero rese
 surprises, the scheduled low falls from $800 to $550. The estimated amount falls from $788
 to $538. Accidentally turning off all bill variation yields $800 and $550 for both measures.
 
-**Paycheck delay** — Python's `_shift_first_income` moves the date of the earliest materialized
-*income event* by N days and touches nothing else. `applyPaycheckDelay` mirrors that at the contract
-level: the occurrence the income recurrence would still generate on the original date is suppressed
-with a contract 1.1 `occurrence_exclusions` entry (MCD-0024) and one explicit income event carries
-the shifted date, so exactly one paycheck moves and the rest of the schedule keeps its month anchor
-(a 1/20 paycheck delayed 25 days becomes 2/14, while 2/20 and 3/20 stay put). A shift that leaves
-the window removes the paycheck in both implementations. Edge case: with two incomes starting on the
-same day Python's stable sort keeps list order while Kotlin breaks the tie on `input_index`; both
-pick "the first one".
+**Same-day order.** After recurrence expansion, product forecasts apply income, then spending
+including debt, then adjustments. Events within a group are compared by Unicode code point
+name, signed cents and category before variation. This keeps the seeded draws aligned with
+the Python and Web builders. Raw scenarios still use date, sequence and input index.
+
+**Paycheck delay.** The Android ledger, Python `build_scenario` and Web `evaluateIncomeDelay`
+target the first scheduled paycheck in the forecast. A posted deposit stays on its actual
+date. With no paycheck, the app reports that the comparison is unavailable. A zero-day delay
+is a no-op on Android.
+
+Android excludes the original occurrence and moves its amount once. A January 20 paycheck
+delayed by 25 days arrives on February 14. February 20 and March 20 retain their usual
+amounts and dates. The shifted paycheck keeps priority over income already on its new date.
+If it leaves the forecast window, it contributes nothing in that window.
 
 ## Python parity harness
 

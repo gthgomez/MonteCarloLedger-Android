@@ -81,17 +81,9 @@ data class PaycheckDelaySimulation(
  *    Only that expense skips variation and consumes no random draw. Both runs keep the original
  *    simulation settings, including scalar and category variation for other bills.
  *
- *  - `simulate_paycheck_delay` shifts the date of the *earliest materialized income event* later by
- *    N days and leaves everything else alone (Python `_shift_first_income`); it does not touch the
- *    simulation params. [applyPaycheckDelay] mirrors that at the contract level: the occurrence the
- *    income recurrence would otherwise generate at the original date is suppressed with a contract
- *    1.1 `occurrence_exclusions` entry (MCD-0024) and a single explicit income event carries the
- *    shifted date, so exactly one paycheck moves and the rest of the schedule keeps its anchor.
- *    Python shifts a materialized event to an arbitrary date, so a shift that leaves the window
- *    removes the paycheck from both implementations (out-of-window events are not projected).
- *    Documented edge case: with two incomes starting on the same date, Python's stable sort keeps
- *    list order while this implementation breaks the tie on `input_index` — both pick "the first
- *    one", and the choice is only observable when both incomes land on the same day.
+ *  - `simulate_paycheck_delay` moves the earliest scheduled paycheck in a ledger scenario.
+ *    A posted deposit is not a scheduled paycheck. Excluding the original occurrence must also
+ *    consume its one-time expected amount, so the next regular payday keeps its normal amount.
  */
 object ScenarioOps {
 
@@ -132,7 +124,7 @@ object ScenarioOps {
 
     /**
      * "What if my next paycheck is [days] late?": compares the current scenario with the same
-     * scenario where the earliest in-window income lands [days] later.
+     * scenario where the next scheduled paycheck lands [days] later.
      */
     fun simulatePaycheckDelay(
         days: Int,
@@ -142,6 +134,9 @@ object ScenarioOps {
     /** As above, for a caller that already holds the canonical baseline scenario. */
     fun simulatePaycheckDelay(days: Int, baselineScenario: ContractScenario): PaycheckDelaySimulation {
         val delayedScenario = applyPaycheckDelay(baselineScenario, days)
+        require(days == 0 || delayedScenario !== baselineScenario || baselineScenario.productEventOrder == null) {
+            "No paycheck is scheduled in this window."
+        }
         val baselineHeadline = headline(ContractRunner.run(baselineScenario))
         val delayedHeadline = headline(ContractRunner.run(delayedScenario))
         return PaycheckDelaySimulation(
@@ -177,18 +172,18 @@ object ScenarioOps {
     }
 
     /**
-     * The paycheck-delay mutation: move the earliest in-window income [days] later, leaving every
-     * other occurrence (and the rest of the schedule's month anchor) untouched. Returns the scenario
-     * unchanged when it has no in-window income.
+     * On the ledger, only generated income occurrences are paychecks. Raw contract scenarios
+     * also support explicit income events. Keep the original scenario when there is no target.
      */
     fun applyPaycheckDelay(scenario: ContractScenario, days: Int): ContractScenario {
+        require(days >= 0) { "Enter a delay of zero or more days." }
         if (days == 0) return scenario
-        val firstIncome = ContractEngine.inWindowBaseEvents(scenario)
-            .filter { it.type == "income" }
-            .minWithOrNull(compareBy({ it.date }, { it.inputIndex }))
-            ?: return scenario
+        val ledger = scenario.productEventOrder != null
+        val firstIncome = ContractEngine.inWindowBaseEvents(scenario).firstOrNull {
+            it.type == "income" && (!ledger || it.inputIndex >= scenario.events.size)
+        } ?: return scenario
         val shiftedDate = firstIncome.date.plusDays(days.toLong())
-        val recurrenceId = scenario.recurrences.firstOrNull { it.id == firstIncome.id }?.id
+        val recurrenceId = firstIncome.id?.takeIf { firstIncome.inputIndex >= scenario.events.size }
         return if (recurrenceId != null) {
             scenario.copy(
                 events = scenario.events + ContractEvent(
@@ -197,10 +192,15 @@ object ScenarioOps {
                     date = shiftedDate,
                     amountCents = firstIncome.amountCents,
                     type = "income",
-                    sequence = null,
+                    // Web and Python move the event after sorting. It precedes later same-day pay.
+                    sequence = if (ledger) -1 else null,
                     inputIndex = scenario.events.size,
                     category = firstIncome.category,
                 ),
+                // The explicit event already carries the first occurrence's expected amount.
+                recurrences = scenario.recurrences.map {
+                    if (it.id == recurrenceId) it.copy(expectedAmountCents = null) else it
+                },
                 // Suppress the occurrence the recurrence still generates at the original date so the
                 // paycheck moves rather than duplicates (contract 1.1, MCD-0024).
                 occurrenceExclusions = scenario.occurrenceExclusions +

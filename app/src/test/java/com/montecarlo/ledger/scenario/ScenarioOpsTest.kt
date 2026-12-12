@@ -9,6 +9,7 @@ import com.montecarlo.ledger.contract.ContractScenario
 import com.montecarlo.ledger.contract.ContractSimulationParams
 import com.montecarlo.ledger.data.IncomeEntity
 import com.montecarlo.ledger.data.PaymentEntity
+import com.montecarlo.ledger.data.TransactionEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -416,7 +417,7 @@ class ScenarioOpsTest {
     // ── paycheck delay ──────────────────────────────────────────────────────────
 
     /**
-     * Mutation parity with Python `decisions._shift_first_income`: exactly the earliest materialized
+     * Mutation parity with the Python scenario builder: exactly the earliest scheduled
      * income event moves by N days; the rest of the schedule keeps its month anchor (so the later
      * paychecks stay on the 20th rather than sliding to the 25th).
      */
@@ -472,6 +473,55 @@ class ScenarioOpsTest {
             ),
             simulation.change,
         )
+    }
+
+    @Test
+    fun delayingPaycheckLeavesAnEarlierPostedDepositInPlace() {
+        val plan = inputs(deterministicParams).copy(
+            startingBalanceCents = 10_000L, horizonDays = 7,
+            transactions = listOf(TransactionEntity(1, "Deposit", 2_000L, "2026-01-02", "income")),
+            incomes = listOf(IncomeEntity(1, "Pay", 30_000L, "Monthly", 4, "2026-01-04")),
+            payments = listOf(PaymentEntity(1, "Bill", 40_000L, "Monthly", 5, "2026-01-05")),
+        )
+        // The referenced builders move only scheduled pay. The $20 deposit still arrives on the 2nd.
+        val result = ScenarioOps.simulatePaycheckDelay(3, plan)
+        assertEquals(2_000L, result.baseline.projectedLowPointCents)
+        assertEquals(-28_000L, result.delayed.projectedLowPointCents)
+        assertEquals(asOf.plusDays(4), result.delayed.firstNegativeDate)
+        val onlyDeposit = plan.copy(incomes = emptyList())
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            ScenarioOps.simulatePaycheckDelay(3, onlyDeposit)
+        }
+        assertTrue(error.message.orEmpty().contains("No paycheck"))
+    }
+
+    @Test
+    fun delayConsumesTheExpectedAmountOnceAndRetainsThePaydayAnchor() {
+        val plan = inputs(deterministicParams)
+        val original = ContractScenarioBridge.build(plan.copy(
+            incomes = listOf(plan.incomes.single().copy(expectedAmountCents = 30_000L)),
+        ))
+        val delayed = ScenarioOps.applyPaycheckDelay(original, 31)
+        val incomes = ContractEngine.inWindowBaseEvents(delayed).filter { it.type == "income" }
+        assertEquals(listOf(30_000L, 100_000L, 100_000L), incomes.map { it.amountCents })
+        assertEquals(listOf("2026-02-20", "2026-02-20", "2026-03-20"), incomes.map { it.date.toString() })
+        assertEquals(30_000L, original.recurrences.single { it.type == "income" }.expectedAmountCents)
+    }
+
+    @Test
+    fun sameDayChecksChooseByNameAndKeepTheMovedCheckBeforeLaterIncome() {
+        val plan = inputs(deterministicParams).copy(
+            incomes = listOf(
+                IncomeEntity(1, "Zulu", 20_000L, "Monthly", 2, "2026-01-02"),
+                IncomeEntity(2, "Echo", 30_000L, "Monthly", 2, "2026-01-02"),
+                IncomeEntity(3, "Alpha", 1_000L, "Monthly", 5, "2026-01-05"),
+            ),
+            horizonDays = 7,
+        )
+        val shifted = ScenarioOps.applyPaycheckDelay(ContractScenarioBridge.build(plan), 3)
+        val incomes = ContractEngine.inWindowBaseEvents(shifted).filter { it.type == "income" }
+        assertEquals(listOf("Zulu", "Echo", "Alpha"), incomes.map { it.name })
+        assertEquals(listOf(2, 5, 5), incomes.map { it.date.dayOfMonth })
     }
 
     /** A zero-day delay is not a mutation at all: the same scenario runs twice. */
