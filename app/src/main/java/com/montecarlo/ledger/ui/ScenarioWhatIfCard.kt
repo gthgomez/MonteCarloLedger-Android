@@ -16,7 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -171,6 +173,7 @@ internal fun ScenarioWhatIfCard(
             (inputError ?: error)?.let { message ->
                 Text(
                     message,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelMedium,
                     color = GlassTokens.ErrorRed,
                 )
@@ -184,6 +187,7 @@ private fun ComparisonResult(verdict: String, rows: List<Pair<String, String>>) 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             verdict,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = GlassTokens.TextPrimary,
