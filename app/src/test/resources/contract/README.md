@@ -2,14 +2,14 @@
 
 This directory is a **read-only, hash-pinned snapshot** of the normative
 [`MonteCarlo-Ledger`](https://github.com/gthgomez/MonteCarlo-Ledger) contract at a single commit.
-The Android conformance runner reads these files as test resources; it never fetches `main` at test
+The Android conformance runner reads these files as test resources; it never fetches `master` at test
 time.
 
 | Field | Value |
 |---|---|
 | Source repo | `https://github.com/gthgomez/MonteCarlo-Ledger` |
-| Source commit | `eea85f0` (branch `campaign/semantic-contract`) |
-| Contract version | `1.0` |
+| Source commit | `81b3f56db772f0561489d006bf99bf79876ac6ba` (MCD-0028) |
+| Contract version | `3.0` |
 | Layout | `contracts/`, `schemas/`, `fixtures/` copied verbatim from the source commit |
 
 > **Pin history.** The milestone brief named `5dfb40c`. Before this snapshot was finalized, a

@@ -7,8 +7,12 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.max
 
-internal val EVENT_COMPARATOR: Comparator<ForecastEvent> = compareBy<ForecastEvent> { it.date }
-    .thenBy { if (it.type == "income") 0 else 1 }
+private val adjustmentOrder = compareBy<ForecastEvent, String>(codePointOrder) { it.description }
+    .thenBy { it.amount_cents }
+internal val EVENT_COMPARATOR = compareBy<ForecastEvent> { it.date }
+    .thenBy { it.type != "income" }
+    .thenBy { it.type == "adjustment" }
+    .thenComparator { a, b -> if (a.type == "adjustment") adjustmentOrder.compare(a, b) else 0 }
 
 data class BalanceForecastRow(
     val date: LocalDate,
@@ -56,6 +60,7 @@ data class CashFlowWindow(
     val dailyPacingCents: Long,
     val shortfallCents: Long,
     val days: Int,
+    val adjustmentCents: Long = 0L,
 )
 
 object ForecastEngine {
@@ -66,11 +71,7 @@ object ForecastEngine {
         var lowestBalance = balanceCents
 
         for (event in events.sortedWith(EVENT_COMPARATOR)) {
-            runningBalance = if (event.type == "income") {
-                safeAddCents(runningBalance, event.amount_cents)
-            } else {
-                safeSubtractCents(runningBalance, event.amount_cents)
-            }
+            runningBalance = event.applyTo(runningBalance)
             lowestBalance = minOf(lowestBalance, runningBalance)
         }
 
@@ -115,6 +116,7 @@ object ForecastEngine {
             val startingBalance = runningBalance
             var incomeCents = 0L
             var billCents = 0L
+            var adjustmentCents = 0L
             val openingIncomeEvents = windowEvents.filter { it.date == windowStart && it.type == "income" }
             openingIncomeEvents.forEach { event ->
                 incomeCents = safeAddCents(incomeCents, event.amount_cents)
@@ -126,13 +128,12 @@ object ForecastEngine {
             var lowestBalance = startingBalance
 
             windowEvents.filterNot { it.date == windowStart && it.type == "income" }.forEach { event ->
-                if (event.type == "income") {
-                    incomeCents = safeAddCents(incomeCents, event.amount_cents)
-                    runningBalance = safeAddCents(runningBalance, event.amount_cents)
-                } else {
-                    billCents = safeAddCents(billCents, event.amount_cents)
-                    runningBalance = safeSubtractCents(runningBalance, event.amount_cents)
+                when (event.type) {
+                    "income" -> incomeCents = safeAddCents(incomeCents, event.amount_cents)
+                    "adjustment" -> adjustmentCents = safeAddCents(adjustmentCents, event.amount_cents)
+                    else -> billCents = safeAddCents(billCents, event.amount_cents)
                 }
+                runningBalance = event.applyTo(runningBalance)
                 lowestBalance = minOf(lowestBalance, runningBalance)
             }
 
@@ -150,6 +151,7 @@ object ForecastEngine {
                 dailyPacingCents = safeToSpend / days,
                 shortfallCents = if (lowestBalance < 0L) safeNegateCents(lowestBalance) else 0L,
                 days = days,
+                adjustmentCents = adjustmentCents,
             )
         }
     }
@@ -166,12 +168,8 @@ object ForecastEngine {
         var minCash = balanceCents
 
         for (event in sorted) {
-            if (event.type == "income") {
-                runningProjected = safeAddCents(runningProjected, event.amount_cents)
-            } else {
-                runningProjected = safeSubtractCents(runningProjected, event.amount_cents)
-                runningCash = safeSubtractCents(runningCash, event.amount_cents)
-            }
+            runningProjected = event.applyTo(runningProjected)
+            if (event.type != "income") runningCash = event.applyTo(runningCash)
             if (runningProjected < lowestProjected) lowestProjected = runningProjected
             if (runningCash < minCash) minCash = runningCash
         }
@@ -185,11 +183,7 @@ object ForecastEngine {
     fun buildBalanceForecast(balanceCents: Long, events: List<ForecastEvent>): List<BalanceForecastRow> {
         var runningBalance = balanceCents
         return events.sortedWith(EVENT_COMPARATOR).map { event ->
-            runningBalance = if (event.type == "income") {
-                safeAddCents(runningBalance, event.amount_cents)
-            } else {
-                safeSubtractCents(runningBalance, event.amount_cents)
-            }
+            runningBalance = event.applyTo(runningBalance)
             BalanceForecastRow(
                 date = event.date,
                 balanceCents = runningBalance,

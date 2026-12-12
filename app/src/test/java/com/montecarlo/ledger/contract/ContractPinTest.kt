@@ -37,12 +37,13 @@ class ContractPinTest {
         // -> f5c5e8b (MC-10 contract 1.2: per-category expense variation, MCD-0025)
         // -> c1dea8c (MC-11 contract 2.0: debt/liability domain, MCD-0026)
         // -> 01f5090 (Contract 2.0 promoted from draft to released, 2026-11-07).
+        // -> 81b3f56 (Contract 3.0: signed adjustments and surprise ties, MCD-0028).
         // See contract/README.md for the re-pin procedure.
         assertEquals(
-            "01f5090055c61ad7b59f5cc7073de07518f50700",
+            "81b3f56db772f0561489d006bf99bf79876ac6ba",
             (pin["source_commit"] as? JsonPrimitive)?.content,
         )
-        assertEquals("2.0", (pin["contract_version"] as? JsonPrimitive)?.content)
+        assertEquals("3.0", (pin["contract_version"] as? JsonPrimitive)?.content)
 
         val expectedDigests = pin["files"]!!.jsonObject.mapValues { (_, v) ->
             (v as JsonPrimitive).content

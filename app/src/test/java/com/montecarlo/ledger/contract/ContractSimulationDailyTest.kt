@@ -84,6 +84,23 @@ class ContractSimulationDailyTest {
     }
 
     @Test
+    fun daysBetweenEventsKeepThePriorClosingBalance() {
+        val events = """
+            [
+              {"date":"2026-11-02","amount_cents":50000,"type":"adjustment"},
+              {"date":"2026-11-04","amount_cents":-20000,"type":"expense"}
+            ]
+        """.trimIndent()
+        val plan = scenario(starting = 10_000L, events = events, horizon = 5, surprisePpm = 0)
+        for (version in listOf("2.0", "3.0")) {
+            val current = plan.copy(contractVersion = version)
+            val (result, daily) = ContractRunner.runWithDaily(current)
+            assertEquals(ContractRunner.run(current), result)
+            assertEquals(listOf(10_000L, 10_000L, 60_000L, 60_000L, 40_000L, 40_000L), daily.map { it.p50Cents })
+        }
+    }
+
+    @Test
     fun negativeOpeningBalanceIsVisibleFromDayZero() {
         val (_, daily) = ContractRunner.runWithDaily(
             scenario(starting = -1_000L, surprisePpm = 0)

@@ -240,8 +240,7 @@ class ContractScenarioBridgeTest {
     }
 
     @Test
-    fun seededVariationUsesTheBillDrawBeforeTheAdjustmentDraw() {
-        // Python/Web d31acc63. Reversing the draws yields 980 and -20 instead of 965 and -35.
+    fun purchaseKeepsTheBillVariableAndRespectsTheDeclaredAdjustmentRules() {
         val start = LocalDate.of(2027, 2, 1)
         val day = start.plusDays(1).toString()
         val scenario = build(
@@ -253,10 +252,16 @@ class ContractScenarioBridgeTest {
                 expenseVariationMin = -10, expenseVariationMax = 10, surpriseProbabilityPpm = 0,
             ),
         )
+        // Python/Web d31acc63. Contract 2.0 draws for the bill, then for the adjustment.
+        val legacy = ScenarioOps.simulatePurchase(1_000L, start.plusDays(1), scenario.copy(contractVersion = "2.0"))
+        assertEquals(965L, legacy.baseline.safeToSpendCents)
+        assertEquals(-35L, legacy.withPurchase.safeToSpendCents)
+        assertEquals(110_000L, legacy.withPurchase.probabilityNegativePpm)
+        // Contract 3.0 keeps the $30 correction exact and draws only for the $55 bill.
         val comparison = ScenarioOps.simulatePurchase(1_000L, start.plusDays(1), scenario)
-        assertEquals(965L, comparison.baseline.safeToSpendCents)
-        assertEquals(-35L, comparison.withPurchase.safeToSpendCents)
-        assertEquals(110_000L, comparison.withPurchase.probabilityNegativePpm)
+        assertEquals(1_005L, comparison.baseline.safeToSpendCents)
+        assertEquals(5L, comparison.withPurchase.safeToSpendCents)
+        assertEquals(50_000L, comparison.withPurchase.probabilityNegativePpm)
     }
 
     @Test
@@ -754,7 +759,7 @@ class ContractScenarioBridgeTest {
             incomes = listOf(income()),
             payments = listOf(payment(1)),
         )
-        assertEquals("2.0", scenario.contractVersion)
+        assertEquals("3.0", scenario.contractVersion)
     }
 
     /** B-07 / MCD-0022: `anchor_day` is derived from the start day and preserved across clamping. */

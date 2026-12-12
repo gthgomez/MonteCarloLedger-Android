@@ -74,6 +74,9 @@ data class ContractRecurrenceExclusion(
     val date: LocalDate,
 )
 
+/** MCD-0027: product scenarios and documents without a version use the latest release. */
+internal const val CURRENT_CONTRACT_VERSION = "3.0"
+
 data class ContractScenario(
     val scenarioId: String,
     val asOf: LocalDate,
@@ -83,7 +86,7 @@ data class ContractScenario(
     val recurrences: List<ContractRecurrence>,
     val simulation: ContractSimulationParams?,
     /** Declared contract version, echoed into the result (contract 1.1). */
-    val contractVersion: String = "1.0",
+    val contractVersion: String = CURRENT_CONTRACT_VERSION,
     /** Generated occurrences to omit, matched on `(recurrence_id, date)` (contract 1.1, MCD-0024). */
     val occurrenceExclusions: List<ContractRecurrenceExclusion> = emptyList(),
     /**
@@ -129,10 +132,7 @@ object ContractScenarioParser {
         "debt_strategy", "extra_monthly_payment_cents", "liabilities",
     )
     private val EXCLUSION_KEYS = setOf("recurrence_id", "date")
-    private val SUPPORTED_CONTRACT_VERSIONS = setOf("1.0", "1.1", "1.2", "2.0")
-
-    /** MCD-0027: version-less scenarios evaluate as the latest released version. */
-    private const val DEFAULT_CONTRACT_VERSION = "2.0"
+    private val SUPPORTED_CONTRACT_VERSIONS = setOf("1.0", "1.1", "1.2", "2.0", CURRENT_CONTRACT_VERSION)
     private val FREQUENCIES = setOf(
         "weekly", "biweekly", "semimonthly", "monthly", "bimonthly",
         "quarterly", "semiannually", "annually", "onetime",
@@ -143,10 +143,6 @@ object ContractScenarioParser {
     fun parse(element: JsonElement): ContractScenario {
         val root = element as? JsonObject ?: schema("scenario must be an object")
         rejectUnknown(root, SCENARIO_KEYS, "scenario")
-        // MCD-0027: a version-less scenario evaluates as the latest released version on every
-        // engine — the Python reference and the TypeScript port both default to 2.0, so requiring
-        // the field here made the Kotlin engine the outlier for hand-written scenarios.
-        //
         // Only an ABSENT key may take the default. A present-but-invalid value (null, number,
         // boolean, object, array) must be rejected: silently defaulting it would change the
         // caller's meaning and diverge from the Python/TypeScript engines.
@@ -156,7 +152,7 @@ object ContractScenarioParser {
             if (!primitive.isString) schema("contract_version must be a string")
             primitive.content
         } else {
-            DEFAULT_CONTRACT_VERSION
+            CURRENT_CONTRACT_VERSION
         }
         if (contractVersion !in SUPPORTED_CONTRACT_VERSIONS) {
             schema("contract_version must be one of ${SUPPORTED_CONTRACT_VERSIONS.sorted()}")

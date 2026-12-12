@@ -1,8 +1,6 @@
 package com.montecarlo.ledger.processing
 
 import java.time.LocalDate
-import com.montecarlo.ledger.util.safeAddCents
-import com.montecarlo.ledger.util.safeSubtractCents
 import com.montecarlo.ledger.util.scaleCentsByPercent
 import kotlin.math.ceil
 import kotlin.math.max
@@ -63,6 +61,7 @@ class MonteCarloEngine(
         today: LocalDate = LocalDate.now(),
     ): MonteCarloResult {
         val rng = Random(params.seed)
+        val planned = events.sortedWith(EVENT_COMPARATOR)
         val endingBalances = mutableListOf<Long>()
         val lowestBalances = mutableListOf<Long>()
         var negativeRuns = 0
@@ -76,7 +75,7 @@ class MonteCarloEngine(
         } else null
 
         repeat(runCount) { runIdx ->
-            val scenario = generateScenarioTimeline(events, rng, today)
+            val scenario = generateScenarioTimeline(planned, rng, today)
             val summary = simulateScenarioWithDaily(
                 balanceCents = balanceCents,
                 scenarioTimeline = scenario,
@@ -167,6 +166,10 @@ class MonteCarloEngine(
         val scenario = mutableListOf<ForecastEvent>()
 
         for (event in baseTimeline) {
+            if (event.type == "adjustment") {
+                scenario.add(event)
+                continue
+            }
             val adjustedAmount = if (event.type == "income") {
                 val variationPercent = if (params.incomeVariationMin != 0 || params.incomeVariationMax != 0) {
                     rng.nextInt(
@@ -220,7 +223,8 @@ class MonteCarloEngine(
             }
         }
 
-        return scenario.sortedWith(compareBy({ it.date }, { if (it.type == "income") 0 else 1 }))
+        // The planned timeline is already ordered. Keep surprises after all planned events on their day.
+        return scenario.sortedBy { it.date }
     }
 
     private data class ScenarioSummary(
@@ -250,13 +254,9 @@ class MonteCarloEngine(
             val eventMap = scenarioTimeline.groupBy { it.date }
             for (dayIdx in 1..90) {
                 val currentDate = today.plusDays((dayIdx - 1).toLong())
-                val dayEvents = eventMap[currentDate].orEmpty().sortedWith(compareBy { if (it.type == "income") 0 else 1 })
+                val dayEvents = eventMap[currentDate].orEmpty()
                 for (event in dayEvents) {
-                    runningBalance = if (event.type == "income") {
-                        safeAddCents(runningBalance, event.amount_cents.toLong())
-                    } else {
-                        safeSubtractCents(runningBalance, event.amount_cents.toLong())
-                    }
+                    runningBalance = event.applyTo(runningBalance)
                     if (runningBalance < lowestBalance) {
                         lowestBalance = runningBalance
                     }
@@ -268,11 +268,7 @@ class MonteCarloEngine(
             }
             val afterDay90Events = scenarioTimeline.filter { it.date > today.plusDays(89) }
             for (event in afterDay90Events) {
-                runningBalance = if (event.type == "income") {
-                        safeAddCents(runningBalance, event.amount_cents.toLong())
-                    } else {
-                        safeSubtractCents(runningBalance, event.amount_cents.toLong())
-                    }
+                runningBalance = event.applyTo(runningBalance)
                 if (runningBalance < lowestBalance) {
                     lowestBalance = runningBalance
                 }
@@ -282,11 +278,7 @@ class MonteCarloEngine(
             }
         } else {
             for (event in scenarioTimeline) {
-                runningBalance = if (event.type == "income") {
-                        safeAddCents(runningBalance, event.amount_cents.toLong())
-                    } else {
-                        safeSubtractCents(runningBalance, event.amount_cents.toLong())
-                    }
+                runningBalance = event.applyTo(runningBalance)
                 if (runningBalance < lowestBalance) {
                     lowestBalance = runningBalance
                 }

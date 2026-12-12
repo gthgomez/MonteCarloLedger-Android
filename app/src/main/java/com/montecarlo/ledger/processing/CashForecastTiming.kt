@@ -5,6 +5,7 @@ import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.util.LedgerDate
 import java.math.BigInteger
 import java.time.LocalDate
+import kotlin.math.abs
 
 object CashForecastTiming {
     fun opening(confirmedBankCents: Long?, cash: List<TransactionEntity>, asOf: LocalDate): Long {
@@ -27,11 +28,17 @@ object CashForecastTiming {
         rows.mapNotNull { row ->
             val date = LedgerDate.parseIsoOrNull(row.date) ?: return@mapNotNull null
             if (date >= endExclusive) return@mapNotNull null
+            val amount = ContractMoney.requireValid(row.amount_cents, "future cash transaction")
+            val adjustment = row.type.equals("adjustment", ignoreCase = true)
             ForecastEvent(
                 date = date,
                 description = row.description.ifBlank { row.category },
-                amount_cents = if (row.amount_cents < 0) Math.negateExact(row.amount_cents) else row.amount_cents,
-                type = if (row.amount_cents >= 0) "income" else "expense",
+                amount_cents = if (adjustment) amount else abs(amount),
+                type = when {
+                    adjustment -> "adjustment"
+                    amount >= 0 -> "income"
+                    else -> "expense"
+                },
             )
         }
 }

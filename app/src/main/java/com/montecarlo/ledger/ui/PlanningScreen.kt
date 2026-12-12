@@ -232,7 +232,11 @@ private fun PaycheckWindowRow(window: CashFlowWindow) {
                 color = GlassTokens.TextPrimary,
             )
             Text(
-                "Start ${centsToDisplay(window.startingBalanceCents)} + income ${centsToDisplay(window.incomeCents)} - scheduled payments ${centsToDisplay(window.billCents)}",
+                buildString {
+                    append("Start ${centsToDisplay(window.startingBalanceCents)} + income ${centsToDisplay(window.incomeCents)}")
+                    append(" - scheduled payments ${centsToDisplay(window.billCents)}")
+                    if (window.adjustmentCents != 0L) append(" · Adjustments ${centsToDisplay(window.adjustmentCents)}")
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = GlassTokens.TextDim,
             )

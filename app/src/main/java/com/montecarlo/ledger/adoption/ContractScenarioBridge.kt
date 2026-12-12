@@ -17,6 +17,7 @@ import com.montecarlo.ledger.processing.MonteCarloCalibration
 import com.montecarlo.ledger.processing.RecurrenceMath
 import com.montecarlo.ledger.processing.PaymentSchedule
 import com.montecarlo.ledger.processing.ForecastEvent
+import com.montecarlo.ledger.processing.codePointOrder
 import com.montecarlo.ledger.sync.CanonicalVaultMapper
 import com.montecarlo.ledger.util.LedgerDate
 import java.time.LocalDate
@@ -46,27 +47,6 @@ import kotlin.math.roundToInt
  * individual suppressed occurrences are excluded by `(recurrence_id, date)`.
  */
 object ContractScenarioBridge {
-
-    /**
-     * Contract revision these scenarios declare.
-     *
-     * MCD-0027: product-built scenarios stamp the latest released version, exactly like the Python
-     * and TypeScript builders. Declaring 1.2 here made an Android scenario carry different version
-     * metadata from the identical scenario built elsewhere.
-     */
-    private const val CONTRACT_VERSION = "2.0"
-
-    // Python and Web compare Unicode code points, not UTF-16 code units or localized names.
-    private val codePointOrder = Comparator<String> { left, right ->
-        var index = 0
-        while (index < left.length && index < right.length) {
-            val a = left.codePointAt(index)
-            val b = right.codePointAt(index)
-            if (a != b) return@Comparator a.compareTo(b)
-            index += Character.charCount(a)
-        }
-        left.length.compareTo(right.length)
-    }
 
     // Debt minimums are ordinary expenses. Rank adjustments last among planned events,
     // keeping the default sequence so simulated surprises still come after all planned events.
@@ -195,7 +175,6 @@ object ContractScenarioBridge {
             events = explicit,
             recurrences = recurrences,
             simulation = inputs.simulation,
-            contractVersion = CONTRACT_VERSION,
             occurrenceExclusions = exclusions,
             productEventOrder = productEventOrder,
         )
