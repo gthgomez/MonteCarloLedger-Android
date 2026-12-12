@@ -22,8 +22,8 @@ import kotlin.math.sqrt
  *    pattern are treated as irregular; their frequency and size distribution shape
  *    the surprise probability and amount range.
  *
- * Calibration is honest about its sample: [monthsCovered] drives the basis label in
- * the UI, and below [MIN_CALIBRATED_MONTHS] the caller should fall back to defaults.
+ * [monthsCovered] drives the basis label. Below [MIN_CALIBRATED_MONTHS] the sample is
+ * limited, even if some individual variation ranges can already be estimated.
  */
 data class MonteCarloCalibration(
     val incomeVariationMin: Int,
@@ -196,7 +196,7 @@ object MonteCarloCalibrator {
                     .mapValues { (_, monthTxns) -> monthTxns.sumOf { abs(it.amount_cents) } }
                     .values.toList()
                 val range = cvPercentRange(months, floor = 3, ceiling = 40, minimumMonths = MonteCarloCalibration.MIN_CATEGORY_MONTHS)
-                if (range > 0) category to (range..range) else null
+                if (range > 0) category to (-range..range) else null
             }
             .toMap()
     }
@@ -250,11 +250,11 @@ object MonteCarloInsights {
         if (!calibration.isCalibrated) {
             val logged = calibration.monthsCovered
             insights += ForecastInsight(
-                label = "Using default assumptions",
+                label = if (logged == 0) "Using default assumptions" else "Limited history",
                 detail = if (logged == 0) {
                     "Log a few weeks of spending to start personalizing your 3-month estimate."
                 } else {
-                    "$logged month(s) logged so far — ${MonteCarloCalibration.MIN_CALIBRATED_MONTHS} months personalizes every band below."
+                    "Some estimates can use your logged activity. Keep recording income and expenses each month."
                 }
             )
         }
@@ -275,22 +275,22 @@ object MonteCarloInsights {
             // Volatility driver: highest-variance well-represented category.
             val driver = calibration.expenseCategoryVariation.entries
                 .filter { (shares[it.key]?.toDouble() ?: 0.0) / totalExpense >= MIN_CATEGORY_SHARE }
-                .maxByOrNull { it.value.first }
-            if (driver != null && driver.value.first >= 15) {
+                .maxByOrNull { it.value.last }
+            if (driver != null && driver.value.last >= 15) {
                 insights += ForecastInsight(
                     label = "\"${driver.key.replaceFirstChar { it.uppercase() }}\" drives your forecast swings",
-                    detail = "Swings roughly ±${driver.value.first}% month to month — the largest source of uncertainty in your estimate."
+                    detail = "The simulation varies bills in this category by up to ±${driver.value.last}%."
                 )
             }
 
             // Steady anchor: lowest-variance well-represented category.
             val anchor = calibration.expenseCategoryVariation.entries
                 .filter { (shares[it.key]?.toDouble() ?: 0.0) / totalExpense >= MIN_CATEGORY_SHARE }
-                .minByOrNull { it.value.first }
-            if (anchor != null && anchor.value.first <= 6) {
+                .minByOrNull { it.value.last }
+            if (anchor != null && anchor.value.last <= 6) {
                 insights += ForecastInsight(
                     label = "\"${anchor.key.replaceFirstChar { it.uppercase() }}\" is a steady anchor",
-                    detail = "Holding within ±${anchor.value.first}% month to month — a reliable baseline for planning."
+                    detail = "The simulation varies bills in this category by up to ±${anchor.value.last}%."
                 )
             }
 

@@ -162,12 +162,17 @@ internal fun MonteCarloCard(uiState: AppUiState) {
     val mcLowerStr = display.lower
     val mcTypicalStr = display.typical
     val mcHigherStr = display.higher
-    val mcRiskStr = display.risk
+    val runs = uiState.monteCarloResult?.runs?.takeIf { it > 0 }
+    val riskSummary = if (display.withheld) {
+        "Risk estimate unavailable"
+    } else {
+        "${display.risk}% of simulations went below zero"
+    }
     GlassCard(
         modifier = Modifier
             .heightIn(min = UiLayoutTokens.DashboardSupportCardMinHeight)
             .semantics {
-                stateDescription = "3-month estimate: lower $mcLowerStr, typical $mcTypicalStr, higher $mcHigherStr. Risk of running low: $mcRiskStr"
+                stateDescription = "90-day low balance estimates. Lower $mcLowerStr, typical $mcTypicalStr, higher $mcHigherStr. $riskSummary."
             },
         tint = GlassTint.Teal,
         surfaceStyle = GlassSurfaceStyle.Standard
@@ -224,11 +229,7 @@ internal fun MonteCarloCard(uiState: AppUiState) {
                 }
             }
             Text(
-                if (display.withheld) {
-                    "Risk of running low: unavailable"
-                } else {
-                    "Risk of running low: ${display.risk}%"
-                },
+                riskSummary,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (!display.withheld && uiState.probabilityNegativePct > 25) GlassTokens.ErrorRed
                 else GlassTokens.TextSecondary
@@ -240,14 +241,13 @@ internal fun MonteCarloCard(uiState: AppUiState) {
                     color = GlassTokens.TextDim
                 )
             }
-            // WS4: the probability above is a simulation output that has not been validated
-            // out-of-sample. Say so, and say it louder when the model is also on default assumptions.
+            // More input history cannot establish the accuracy of the 90-day output.
             uiState.riskProbabilityProvenance?.let { provenance ->
                 val marker = when {
                     provenance.sufficiency == com.montecarlo.ledger.DataSufficiency.InsufficientData ->
-                        "Unverified — insufficient history to calibrate this probability"
+                        "Unverified estimate with limited history"
                     provenance.origin == com.montecarlo.ledger.AssumptionOrigin.Unverified ->
-                        "Unverified — not validated out-of-sample"
+                        "Unverified 90-day estimate"
                     else -> null
                 }
                 marker?.let {
@@ -274,7 +274,13 @@ internal fun MonteCarloCard(uiState: AppUiState) {
             title = { Text("How the 3-month estimate works", color = GlassTokens.TextPrimary) },
             text = {
                 Text(
-                    "We run your upcoming income and bills through 500 different scenarios in the app and home-screen widget. Each scenario adds random variation to your income and expenses calibrated from your spending history — or default assumptions until there is enough history — plus occasional surprise expenses. The results show you the range of possible outcomes — from worst case (10th percentile) to typical (median) to best case (90th percentile). Overdraft risk is the chance your projected balance goes below \$0 at any point in the next 90 days.\n\nThe risk percentage is a simulation estimate and has not been validated against your actual out-of-sample outcomes, so it is shown as unverified. These estimates are for planning only and are not financial advice.",
+                    (runs?.let { "We run $it simulations. " } ?: "") +
+                        "Each simulation covers 90 days of income, bills and possible surprise expenses. " +
+                        "We record the lowest balance in each simulation. Lower, typical and higher show " +
+                        "the 10th, 50th and 90th percentiles of those lows. Results can fall outside this range.\n\n" +
+                        "The percentage counts simulations that went below zero at least once. " +
+                        "Your history can shape the inputs. The 90-day estimate remains unverified against real outcomes. " +
+                        "These estimates are for planning only and are not financial advice.",
                     color = GlassTokens.TextSecondary,
                 )
             },

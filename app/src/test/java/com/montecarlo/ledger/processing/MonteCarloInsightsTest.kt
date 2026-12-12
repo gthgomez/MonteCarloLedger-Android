@@ -49,6 +49,14 @@ class MonteCarloInsightsTest {
     }
 
     @Test
+    fun partialHistoryAlreadyInformsSomeInputs() {
+        val history = (1..2).map { expense("Rent", 100_000L, "2026-0$it-01", "rent") }
+        val calibration = MonteCarloCalibrator.calibrate(history, today)
+        assertEquals(-3..3, calibration.expenseCategoryVariation["rent"])
+        assertEquals("Limited history", MonteCarloInsights.generate(history, today, calibration).first().label)
+    }
+
+    @Test
     fun calibratedHistorySurfacesVolatilityDriverAndSteadyAnchor() {
         val dining = listOf(10_000L, 90_000L, 30_000L, 300_000L)
         val txns = mutableListOf<TransactionEntity>()
@@ -64,11 +72,11 @@ class MonteCarloInsightsTest {
         assertTrue(insights.none { it.label == "Using default assumptions" })
         assertTrue(
             "dining out should be named as the volatility driver",
-            insights.any { it.label.contains("Dining out") && it.label.contains("drives") }
+            insights.any { it.label.contains("Dining out") && it.label.contains("drives") && it.detail.contains("±40%") }
         )
         assertTrue(
             "rent should be named as the steady anchor",
-            insights.any { it.label.contains("Rent") && it.label.contains("anchor") }
+            insights.any { it.label.contains("Rent") && it.label.contains("anchor") && it.detail.contains("±3%") }
         )
     }
 

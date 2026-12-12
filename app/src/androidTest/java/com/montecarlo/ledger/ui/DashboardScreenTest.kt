@@ -37,6 +37,23 @@ class DashboardScreenTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun forecastHelpExplainsSimulatedLowsAndUnverifiedProbability() {
+        composeRule.setContent {
+            AppTheme {
+                MonteCarloCard(AppUiState(
+                    canonicalForecastStatus = CanonicalForecastStatus.Live,
+                    probabilityNegativePct = 12.5,
+                ))
+            }
+        }
+        composeRule.onAllNodesWithText("of simulations went below zero", substring = true).assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("How this works").performClick()
+        composeRule.onAllNodesWithText("lowest balance in each simulation", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("Results can fall outside this range", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("90-day estimate remains unverified", substring = true).assertCountEquals(1)
+    }
+
+    @Test
     fun balanceCard_showsReconciledBankBalanceAndForecastSeed() {
         composeRule.setContent {
             AppTheme {
