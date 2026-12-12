@@ -2,6 +2,7 @@ package com.montecarlo.ledger.adoption
 
 import com.montecarlo.ledger.contract.ContractEngine
 import com.montecarlo.ledger.contract.ContractRunner
+import com.montecarlo.ledger.contract.ContractScenario
 import com.montecarlo.ledger.contract.ContractSimulationParams
 import com.montecarlo.ledger.data.BillOccurrenceEntity
 import com.montecarlo.ledger.data.DebtEntity
@@ -10,6 +11,7 @@ import com.montecarlo.ledger.data.IncomeEntity
 import com.montecarlo.ledger.data.PaymentEntity
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.processing.MonteCarloCalibration
+import com.montecarlo.ledger.processing.MonteCarloCalibrator
 import com.montecarlo.ledger.scenario.ScenarioOps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,9 +125,118 @@ class ContractScenarioBridgeTest {
                 horizonDays = 7,
             )
             val events = ContractEngine.inWindowBaseEvents(scenario)
-            assertEquals(listOf(100_000L, -500L, -2_000L, -1_000L, correction), events.map { it.amountCents })
+            // Same-day expenses share a rank: Loan, Purchase, Rent, then the correction.
+            assertEquals(listOf(100_000L, -1_000L, -500L, -2_000L, correction), events.map { it.amountCents })
             assertTrue(events.all { it.date == asOf.plusDays(1) })
         }
+    }
+
+    @Test
+    fun debtAndPostedExpenseReceiveTheSameSeededDrawsAsPythonAndWeb() {
+        val start = LocalDate.of(2027, 2, 1)
+        val history = listOf(
+            TransactionEntity(1, "Baker", -900L, "2026-12-02", "expense"),
+            TransactionEntity(2, "Cakes", -1_100L, "2027-01-02", "expense"),
+        )
+        val params = ContractScenarioBridge.simulationParams(MonteCarloCalibrator.calibrate(history, start))
+        // Python/Web d31acc63, 500 runs, seed 42, ±10%, 500000 ppm surprises of 900..1400 cents.
+        // Changing only the name swaps which expense gets each draw and the sign of safe-to-spend.
+        fun forecast(name: String) = build(
+            startDate = start, startingBalanceCents = 13_850L, simulation = params,
+            transactions = listOf(TransactionEntity(3, "Zulu", -5_500L, "2027-02-02", "expense")),
+            debts = listOf(DebtEntity(1, name, 3_000L, 0, 3_000L, 2)),
+        )
+        val first = forecast("Alpha")
+        val last = forecast("Zulu Z")
+        val risk = requireNotNull(ContractRunner.runWithDaily(first).first.risk)
+        assertEquals(-29L, risk.safeToSpendCents)
+        assertEquals(104_000L, risk.negativeBalanceProbabilityPpm)
+        val control = requireNotNull(ContractRunner.run(last).risk)
+        assertEquals(23L, control.safeToSpendCents)
+        assertEquals(98_000L, control.negativeBalanceProbabilityPpm)
+        assertEquals(ContractRunner.run(first).forecast, ContractRunner.run(last).forecast)
+    }
+
+    @Test
+    fun expandedExpensesUseCodePointNameThenSignedCentsThenCategoryWithoutRenumbering() {
+        val day = asOf.plusDays(1).toString()
+        val bills = listOf(
+            payment(1, 800L, dayOfMonth = 2, nextDate = day),
+            payment(2, 800L, dayOfMonth = 2, nextDate = day),
+            payment(3, 900L, dayOfMonth = 2, nextDate = day),
+        )
+        val posted = listOf(
+            TransactionEntity(1, "\uD83D\uDE00", -300L, day, "expense"),
+            TransactionEntity(2, "\uE000", -400L, day, "expense"),
+            TransactionEntity(3, "Apple", -500L, day, "expense"),
+        )
+        val scenario = build(
+            payments = bills, paymentCategories = mapOf(1 to "z", 2 to "a"),
+            transactions = posted, horizonDays = 7,
+        )
+        val events = ContractEngine.inWindowBaseEvents(scenario)
+        assertEquals(
+            listOf("transaction-3", "payment-3", "payment-2", "payment-1", "transaction-2", "transaction-1"),
+            events.map { it.id },
+        )
+        assertEquals(listOf(2, 5, 4, 3, 1, 0), events.map { it.inputIndex })
+        // Raw contract callers retain their own input order and any explicit sequence override.
+        val raw = ContractScenario("raw", asOf, 0L, 7, scenario.events, scenario.recurrences, null)
+        assertEquals((0..5).toList(), ContractEngine.inWindowBaseEvents(raw).map { it.inputIndex })
+        val override = scenario.events.mapIndexed { i, event -> if (i == 0) event.copy(sequence = 0) else event }
+        assertEquals("transaction-1", ContractEngine.inWindowBaseEvents(scenario.copy(events = override)).first().id)
+    }
+
+    @Test
+    fun productOrderSortsSameDayIncomeAndPreservesInputPositions() {
+        val day = asOf.plusDays(1).toString()
+        val scenario = build(
+            transactions = listOf(TransactionEntity(1, "Zulu", -500L, day, "expense")),
+            debts = listOf(DebtEntity(1, "Alpha", 600L, 0, 600L, 2)),
+            payments = listOf(payment(1, frequency = "Custom", nextDate = day).copy(interval_days = 10)),
+            incomes = listOf(
+                income(1, nextDate = day).copy(name = "Zulu"),
+                income(2, nextDate = day).copy(name = "Alpha"),
+            ),
+            horizonDays = 7,
+        )
+        assertEquals(listOf(0, 1, 2), scenario.events.map { it.inputIndex })
+        val events = ContractEngine.inWindowBaseEvents(scenario)
+        assertEquals(listOf("income-2", "income-1"), events.take(2).map { it.id })
+        assertEquals(listOf(4, 3, 1, 2, 0), events.map { it.inputIndex })
+    }
+
+    @Test
+    fun aLaterPositiveAdjustmentCannotMaskAnEarlierSameDayShortfall() {
+        val day = asOf.plusDays(1)
+        val transactions = listOf(
+            TransactionEntity(1, "Zulu", 50_000L, day.toString(), "adjustment"),
+            TransactionEntity(2, "Alpha", -25_000L, day.toString(), "adjustment"),
+        )
+        for (posted in listOf(transactions, transactions.reversed())) {
+            val scenario = build(startingBalanceCents = 10_000L, transactions = posted)
+            val forecast = ContractRunner.run(scenario).forecast
+            assertEquals(-15_000L, forecast.minimumBalanceCents)
+            assertEquals(day, forecast.firstNegativeDate)
+            assertEquals(35_000L, forecast.endingBalanceCents)
+        }
+    }
+
+    @Test
+    fun aSurpriseIsAppendedAfterScheduledAdjustmentsOnItsDay() {
+        // $1.50 - $1 on day one, then +$2 before the next $1 surprise on day two.
+        val scenario = build(
+            startingBalanceCents = 150L, horizonDays = 2,
+            transactions = listOf(TransactionEntity(1, "Correction", 200L, asOf.plusDays(1).toString(), "adjustment")),
+            simulation = ContractSimulationParams(
+                runs = 10, surpriseCheckIntervalDays = 1, surpriseProbabilityPpm = 1_000_000,
+                surpriseAmountMin = 100, surpriseAmountMax = 100,
+            ),
+        )
+        val risk = requireNotNull(ContractRunner.run(scenario).risk)
+        assertEquals(50L, risk.safeToSpendCents)
+        assertEquals(0L, risk.negativeBalanceProbabilityPpm)
+        assertEquals(150L, risk.endingBalanceP50Cents)
     }
 
     @Test

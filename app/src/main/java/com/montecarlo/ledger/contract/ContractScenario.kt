@@ -95,6 +95,8 @@ data class ContractScenario(
     val debtStrategy: String = "snowball",
     /** Extra monthly payment distributed by the strategy, only meaningful with [liabilities]. */
     val extraMonthlyPaymentCents: Long = 0,
+    /** In-memory tie breaker for product events with the same date and sequence. Never read from JSON. */
+    internal val productEventOrder: Comparator<ContractEvent>? = null,
 ) {
     /** Inclusive lower bound, exclusive upper bound of the contract forecast window. */
     val windowEndExclusive: LocalDate get() = asOf.plusDays(horizonDays.toLong())

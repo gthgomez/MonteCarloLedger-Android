@@ -10,9 +10,10 @@ import java.time.LocalDate
  */
 object ContractEngine {
 
+    internal val EVENT_PRIORITY = compareBy<ContractEvent>({ it.date }, { it.effectiveSequence })
+
     /** Total order `(date, sequence, input_index)` from `contracts/timeline.md`. */
-    internal val EVENT_COMPARATOR: Comparator<ContractEvent> =
-        compareBy<ContractEvent>({ it.date }, { it.effectiveSequence }, { it.inputIndex })
+    internal val EVENT_COMPARATOR = EVENT_PRIORITY.thenBy { it.inputIndex }
 
     data class Forecast(
         val minimumBalanceCents: Long,
@@ -24,7 +25,7 @@ object ContractEngine {
     /**
      * Expands recurrences, drops out-of-window (including overdue) events, applies
      * `expected_amount_cents` to the first in-window income occurrence, and returns the canonical
-     * ordering `(date, sequence, input_index)`.
+     * ordering `(date, sequence, input_index)` unless the product supplies a same-priority tie breaker.
      */
     fun inWindowBaseEvents(scenario: ContractScenario): List<ContractEvent> {
         val end = scenario.windowEndExclusive
@@ -65,9 +66,16 @@ object ContractEngine {
             }
         }
 
+        // Apply the product's tie breaker only after expansion, before assigning seeded draws.
+        // Keep the original indexes for paycheck delay and a generated bill before an identical debt.
+        val order = scenario.productEventOrder?.let { productOrder ->
+            EVENT_PRIORITY.then(productOrder)
+                .thenBy { it.type == "expense" && it.inputIndex < scenario.events.size }
+                .thenBy { it.inputIndex }
+        } ?: EVENT_COMPARATOR
         return (scenario.events + expanded)
             .filter { !it.date.isBefore(scenario.asOf) && it.date.isBefore(end) }
-            .sortedWith(EVENT_COMPARATOR)
+            .sortedWith(order)
     }
 
     /**

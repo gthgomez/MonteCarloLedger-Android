@@ -55,10 +55,25 @@ object ContractScenarioBridge {
      * metadata from the identical scenario built elsewhere.
      */
     private const val CONTRACT_VERSION = "2.0"
-    // Other bills use the contract's default expense sequence of 1.
-    private const val DEBT_MINIMUM_SEQUENCE = 2
-    // Product forecasts apply adjustments after all same-day spending, including debt minimums.
-    private const val ADJUSTMENT_SEQUENCE = DEBT_MINIMUM_SEQUENCE + 1
+
+    // Python and Web compare Unicode code points, not UTF-16 code units or localized names.
+    private val codePointOrder = Comparator<String> { left, right ->
+        var index = 0
+        while (index < left.length && index < right.length) {
+            val a = left.codePointAt(index)
+            val b = right.codePointAt(index)
+            if (a != b) return@Comparator a.compareTo(b)
+            index += Character.charCount(a)
+        }
+        left.length.compareTo(right.length)
+    }
+
+    // Debt minimums are ordinary expenses. Rank adjustments last among planned events,
+    // keeping the default sequence so simulated surprises still come after all planned events.
+    private val productEventOrder = compareBy<ContractEvent> { it.type == "adjustment" }
+        .thenBy(codePointOrder) { it.name.orEmpty() }
+        .thenBy { it.amountCents }
+        .thenBy(codePointOrder) { it.category.orEmpty() }
 
     data class Inputs(
         val startingBalanceCents: Long,
@@ -122,12 +137,13 @@ object ContractScenarioBridge {
                         date = date,
                         amountCents = transaction.amount_cents,
                         type = eventType,
-                        sequence = if (eventType == "adjustment") ADJUSTMENT_SEQUENCE else null,
+                        sequence = null,
                         inputIndex = inputIndex++,
                     )
                 )
             }
-        explicit.addAll(debtMinimumEvents(inputs, paymentById, representedPayments, endExclusive))
+        debtMinimumEvents(inputs, paymentById, representedPayments, endExclusive)
+            .mapTo(explicit) { it.copy(inputIndex = inputIndex++) }
 
         val recurrences = ArrayList<ContractRecurrence>()
         val exclusions = ArrayList<ContractRecurrenceExclusion>()
@@ -181,6 +197,7 @@ object ContractScenarioBridge {
             simulation = inputs.simulation,
             contractVersion = CONTRACT_VERSION,
             occurrenceExclusions = exclusions,
+            productEventOrder = productEventOrder,
         )
     }
 
@@ -341,7 +358,7 @@ object ContractScenarioBridge {
                             date = eventDate,
                             amountCents = -shortfall,
                             type = "expense",
-                            sequence = DEBT_MINIMUM_SEQUENCE,
+                            sequence = null,
                             inputIndex = events.size,
                         ),
                     )

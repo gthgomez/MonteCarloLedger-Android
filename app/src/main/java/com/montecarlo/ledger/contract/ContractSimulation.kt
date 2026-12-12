@@ -65,6 +65,12 @@ object ContractSimulation {
         val troughs = LongArray(runs)
         var negativeRuns = 0
         val days = scenario.horizonDays
+        // A stable date/sequence sort inserts surprises without reordering already-varied product ties.
+        val pathOrder = if (scenario.productEventOrder == null) {
+            ContractEngine.EVENT_COMPARATOR
+        } else {
+            ContractEngine.EVENT_PRIORITY
+        }
         val dailyPerRun: Array<LongArray>? =
             if (collectDaily && runs > 0) Array(runs) { LongArray(days + 1) } else null
 
@@ -125,7 +131,7 @@ object ContractSimulation {
             }
 
             // Step 4 + 5: canonical order, then deterministic forecast.
-            val ordered = events.sortedWith(ContractEngine.EVENT_COMPARATOR)
+            val ordered = events.sortedWith(pathOrder)
             val forecast = ContractEngine.forecast(scenario.startingBalanceCents, ordered, scenario.asOf)
             endings[run] = forecast.endingBalanceCents
             troughs[run] = forecast.minimumBalanceCents
