@@ -56,6 +56,7 @@ fun ForecastScreen(viewModel: MainViewModel, hazeState: HazeState? = null) {
     val purchaseSimulation by viewModel.purchaseSimulation.collectAsStateWithLifecycle()
     val paycheckDelaySimulation by viewModel.paycheckDelaySimulation.collectAsStateWithLifecycle()
     val scenarioError by viewModel.scenarioSimulationError.collectAsStateWithLifecycle()
+    val balanceMismatch by viewModel.reconciliationMismatch.collectAsStateWithLifecycle()
     var showDailySheet by remember { mutableStateOf(false) }
 
     val fanPoints = remember(uiState.monteCarloDailyPercentiles) {
@@ -82,6 +83,9 @@ fun ForecastScreen(viewModel: MainViewModel, hazeState: HazeState? = null) {
                 purchaseSimulation = purchaseSimulation,
                 paycheckDelaySimulation = paycheckDelaySimulation,
                 error = scenarioError,
+                balanceConfirmed = uiState.isBalanceReconciled && !balanceMismatch,
+                onPurchaseEdited = viewModel::clearPurchaseComparison,
+                onDelayEdited = viewModel::clearPaycheckDelayComparison,
                 onCheckPurchase = viewModel::simulatePurchase,
                 onCheckPaycheckDelay = viewModel::simulatePaycheckDelay,
             )

@@ -45,6 +45,19 @@ class ContractSemanticsTest {
     }
 
     @Test
+    fun importedScenariosCannotDisableExpenseVariation() {
+        for (key in listOf("fixed", "fixedAmount", "fixed_amount")) {
+            val scenario = """
+                {"scenario_id":"probe","as_of":"2026-12-01","starting_balance_cents":100,"horizon_days":1,
+                 "events":[{"type":"expense","amount_cents":-50,"date":"2026-12-01","$key":true}]}
+            """.trimIndent()
+            assertThrows(ContractException::class.java) {
+                ContractRunner.run(scenario)
+            }.also { assertEquals(ContractErrorCode.SCHEMA_INVALID, it.code) }
+        }
+    }
+
+    @Test
     fun nearestRankPercentileMatchesTheBindingExamples() {
         val data = LongArray(500) { it.toLong() }
         assertEquals(49L, ContractSimulation.percentileNearestRank(data, 1, 10))

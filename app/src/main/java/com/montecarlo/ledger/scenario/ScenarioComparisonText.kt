@@ -1,7 +1,8 @@
 package com.montecarlo.ledger.scenario
 
+import com.montecarlo.ledger.domain.PurchaseOutlook
+import com.montecarlo.ledger.domain.outlook
 import com.montecarlo.ledger.util.centsToDisplay
-import java.time.LocalDate
 import java.util.Locale
 
 /**
@@ -16,13 +17,33 @@ object ScenarioComparisonText {
 
     /** Plain-language verdict for a purchase comparison. */
     fun verdict(simulation: PurchaseSimulation): String {
-        val safeDelta = simulation.change.safeToSpendCents
-            ?: return "No risk model ran for this comparison, so only the low point is available."
-        return when {
-            safeDelta < 0 ->
-                "Not covered: this purchase drops safe to spend by ${centsToDisplay(-safeDelta)}."
-            safeDelta == 0L -> "Covered: this purchase does not move safe to spend."
-            else -> "Covered: safe to spend still improves by ${centsToDisplay(safeDelta)}."
+        val after = simulation.withPurchase
+        val before = simulation.baseline
+        return when (simulation.outlook()) {
+            PurchaseOutlook.SCHEDULED_SHORTFALL -> {
+                val low = centsToDisplay(after.projectedLowPointCents)
+                if (before.projectedLowPointCents < 0L) {
+                    "Your schedule already runs short. With this purchase, the projected low is $low."
+                } else {
+                    "With this purchase, your scheduled balance falls to $low on ${after.projectedLowPointDate}."
+                }
+            }
+            PurchaseOutlook.UNAVAILABLE ->
+                "Only the scheduled balance is available. There is no estimate of what you can safely spend."
+            PurchaseOutlook.ESTIMATED_SHORTFALL -> {
+                val remaining = centsToDisplay(checkNotNull(after.safeToSpendCents))
+                val warning = if ((before.safeToSpendCents ?: 0L) < 0L) {
+                    "Your plan already has an estimated shortfall."
+                } else {
+                    "This purchase exceeds the spending estimate."
+                }
+                "$warning Estimated safe to spend after the purchase is $remaining."
+            }
+            PurchaseOutlook.NO_MARGIN ->
+                "This purchase leaves no cushion if costs rise or income arrives late."
+            PurchaseOutlook.WITHIN_ESTIMATE ->
+                "This purchase fits the estimate. You could still spend " +
+                    "${centsToDisplay(checkNotNull(after.safeToSpendCents))} if the plan holds."
         }
     }
 
@@ -64,11 +85,7 @@ object ScenarioComparisonText {
                 simulation.withPurchase.probabilityNegativePpm,
                 ::percentFromPpm,
             ),
-            "First negative day" to compare(
-                simulation.baseline.firstNegativeDate,
-                simulation.withPurchase.firstNegativeDate,
-                LocalDate::toString,
-            ),
+            "First negative day" to firstNegativeDays(simulation.baseline, simulation.withPurchase),
         ) + deltaRows(simulation.change) +
             Pair("Purchase", "${centsToDisplay(simulation.amountCents)} on ${simulation.purchaseDate}")
 
@@ -87,11 +104,7 @@ object ScenarioComparisonText {
                 simulation.delayed.probabilityNegativePpm,
                 ::percentFromPpm,
             ),
-            "First negative day" to compare(
-                simulation.baseline.firstNegativeDate,
-                simulation.delayed.firstNegativeDate,
-                LocalDate::toString,
-            ),
+            "First negative day" to firstNegativeDays(simulation.baseline, simulation.delayed),
         ) + deltaRows(simulation.change) +
             Pair("Delay", "${simulation.delayDays} day(s)")
 
@@ -100,6 +113,9 @@ object ScenarioComparisonText {
         "Safe to spend change" to (change.safeToSpendCents?.let(::signedCents) ?: "—"),
         "First negative change" to (change.firstNegativeDateShiftDays?.let(::signedDays) ?: "—"),
     )
+
+    private fun firstNegativeDays(before: ScenarioHeadline, after: ScenarioHeadline): String =
+        "${before.firstNegativeDate ?: "None"} → ${after.firstNegativeDate ?: "None"}"
 
     private fun <T> compare(baseline: T?, modified: T?, format: (T) -> String): String {
         if (baseline == null || modified == null) return "—"

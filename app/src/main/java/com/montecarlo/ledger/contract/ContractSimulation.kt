@@ -73,6 +73,11 @@ object ContractSimulation {
 
             // Step 2: per-event variation in canonical order. Draws happen only for enabled branches.
             for (event in baseEvents) {
+                // Keep the proposed amount exact and preserve all later draws, even on a same-day tie.
+                if (event.fixedAmount) {
+                    events.add(event)
+                    continue
+                }
                 var amount = event.amountCents
                 if (event.type == "income") {
                     if (params.incomeVariationMin != 0 || params.incomeVariationMax != 0) {

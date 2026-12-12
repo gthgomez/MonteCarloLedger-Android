@@ -44,6 +44,9 @@ internal fun ScenarioWhatIfCard(
     purchaseSimulation: PurchaseSimulation?,
     paycheckDelaySimulation: PaycheckDelaySimulation?,
     error: String?,
+    balanceConfirmed: Boolean,
+    onPurchaseEdited: () -> Unit,
+    onDelayEdited: () -> Unit,
     onCheckPurchase: (Long, LocalDate) -> Unit,
     onCheckPaycheckDelay: (Int) -> Unit,
 ) {
@@ -62,14 +65,22 @@ internal fun ScenarioWhatIfCard(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                "See how a purchase or late paycheck could change your plan. Checking a decision does not change your ledger.",
+                "These estimates leave your ledger unchanged. The odds show how often simulated balances fell below zero.",
                 style = MaterialTheme.typography.bodySmall,
                 color = GlassTokens.TextSecondary,
             )
 
+            if (!balanceConfirmed) {
+                Text(
+                    "Estimates are provisional until you confirm your bank balance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GlassTokens.TextSecondary,
+                )
+            }
             OutlinedTextField(
                 value = amountText,
                 onValueChange = {
+                    if (it != amountText) onPurchaseEdited()
                     amountText = it
                     inputError = null
                 },
@@ -81,7 +92,11 @@ internal fun ScenarioWhatIfCard(
             ScheduleDatePickerField(
                 label = "Purchase date",
                 dateText = purchaseDateText,
-                onDateSelected = { purchaseDateText = it },
+                onDateSelected = {
+                    if (it != purchaseDateText) onPurchaseEdited()
+                    purchaseDateText = it
+                    inputError = null
+                },
             )
             AppNeutralButton(
                 text = "Can I afford this?",
@@ -102,7 +117,11 @@ internal fun ScenarioWhatIfCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            purchaseSimulation?.let { simulation ->
+            // Restoring a saved form and collecting the ViewModel can happen in different frames.
+            purchaseSimulation?.takeIf {
+                it.purchaseDate.toString() == purchaseDateText &&
+                    (parseDollars(amountText) as? DollarParseResult.Valid)?.cents == it.amountCents
+            }?.let { simulation ->
                 ComparisonResult(
                     verdict = ScenarioComparisonText.verdict(simulation),
                     rows = ScenarioComparisonText.rows(simulation),
@@ -119,6 +138,7 @@ internal fun ScenarioWhatIfCard(
                 OutlinedTextField(
                     value = delayDaysText,
                     onValueChange = {
+                        if (it != delayDaysText) onDelayEdited()
                         delayDaysText = it
                         inputError = null
                     },
@@ -141,7 +161,7 @@ internal fun ScenarioWhatIfCard(
                 )
             }
 
-            paycheckDelaySimulation?.let { simulation ->
+            paycheckDelaySimulation?.takeIf { it.delayDays == delayDaysText.trim().toIntOrNull() }?.let { simulation ->
                 ComparisonResult(
                     verdict = ScenarioComparisonText.verdict(simulation),
                     rows = ScenarioComparisonText.rows(simulation),

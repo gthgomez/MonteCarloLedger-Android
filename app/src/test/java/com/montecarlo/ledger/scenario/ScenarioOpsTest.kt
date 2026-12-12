@@ -12,6 +12,7 @@ import com.montecarlo.ledger.data.PaymentEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -233,15 +234,7 @@ class ScenarioOpsTest {
         )
     }
 
-    /**
-     * The draw-alignment rule (Python's stated reason for forcing expense variation off): the
-     * injected purchase consumes no RNG draw, so every simulated trough moves by exactly the expense.
-     *
-     * This fixture keeps a non-zero *scalar* expense range (as a calibrated ledger would), which the
-     * comparison forces off for both runs — see the class doc of [ScenarioOps]. If the purchase
-     * consumed a draw, every later expense draw would shift and the trough percentile could not move
-     * by exactly -$200.
-     */
+    /** Existing bills, income and surprises draw exactly as in the unmodified forecast. */
     @Test
     fun purchaseDatedOnTheAsOfDayShiftsEverySimulatedTroughByExactlyTheAmount() {
         val simulation = ScenarioOps.simulatePurchase(
@@ -250,6 +243,8 @@ class ScenarioOpsTest {
             inputs(calibratedStyleParams),
         )
 
+        assertEquals(-81_302L, simulation.baseline.safeToSpendCents)
+        assertEquals(-101_302L, simulation.withPurchase.safeToSpendCents)
         assertEquals(-20_000L, simulation.change.projectedLowPointCents)
         assertEquals(-20_000L, simulation.change.safeToSpendCents)
         assertEquals(0L, simulation.change.probabilityNegativePpm)
@@ -260,15 +255,9 @@ class ScenarioOpsTest {
         )
     }
 
-    /**
-     * Scenario-mutation parity with Python `decisions.simulate_purchase`:
-     * `scenario["events"].append({"date": d, "amount_cents": -abs(amount), "type": "expense",
-     * "name": "Planned purchase"})` on a copy of the baseline, with the scalar expense variation
-     * forced to zero so the injected event consumes no draw.
-     */
     @Test
     fun applyPurchaseMirrorsThePythonDecisionsEvent() {
-        val scenario = baseline(pythonDefaultParams)
+        val scenario = baseline(calibratedStyleParams)
         val modified = ScenarioOps.applyPurchase(scenario, 20_000L, LocalDate.of(2026, 1, 15))
 
         assertEquals(scenario.events.size + 1, modified.events.size)
@@ -287,23 +276,75 @@ class ScenarioOpsTest {
         assertEquals(scenario.startingBalanceCents, modified.startingBalanceCents)
         assertEquals(scenario.horizonDays, modified.horizonDays)
         assertEquals(scenario.contractVersion, modified.contractVersion)
-        // The shared params keep everything except the scalar expense range, which is the forced-off
-        // part of the Python semantics (`setdefault("expense_variation_min", 0)`).
-        assertEquals(
-            scenario.simulation!!.copy(expenseVariationMin = 0, expenseVariationMax = 0),
-            modified.simulation,
-        )
+        assertSame(scenario.simulation, modified.simulation)
     }
 
-    /** A negative or zero amount is still a purchase: the injected event is `-abs(amount)`. */
     @Test
-    fun applyPurchaseAlwaysInjectsANegativeExpense() {
+    fun rejectsInvalidAmountsBeforeNegation() {
         val scenario = baseline(deterministicParams)
+        for (amount in listOf(Long.MIN_VALUE, -20_000L, 0L)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ScenarioOps.simulatePurchase(amount, asOf, scenario)
+            }
+        }
+    }
 
-        assertEquals(
-            -20_000L,
-            ScenarioOps.applyPurchase(scenario, -20_000L, asOf).events.last().amountCents,
+    @Test
+    fun acceptsOnlyDatesInTheHalfOpenForecastWindow() {
+        val scenario = baseline(deterministicParams).copy(horizonDays = 2)
+        val end = scenario.windowEndExclusive
+        for (date in listOf(asOf.minusDays(1), end, end.plusDays(1))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ScenarioOps.simulatePurchase(1L, date, scenario)
+            }
+        }
+        for (date in listOf(asOf, end.minusDays(1))) {
+            assertEquals(-1L, ScenarioOps.simulatePurchase(1L, date, scenario).change.projectedLowPointCents)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ScenarioOps.applyPurchase(scenario.copy(horizonDays = 0), 1L, asOf)
+        }
+    }
+
+    /** Shared with Python/Web test_purchase_comparison_is_fixed_and_matches_web at d31acc63. */
+    @Test
+    fun keepsBothVariableBillsAndTheExactPurchaseOnTheirOriginalDrawStream() {
+        val start = LocalDate.of(2026, 12, 1)
+        val params = deterministicParams.copy(
+            runs = 200, seed = 7, expenseVariationMin = -10, expenseVariationMax = 10,
+            surpriseAmountMin = 0, surpriseAmountMax = 0,
         )
+        val scenario = ContractScenarioBridge.build(
+            ContractScenarioBridge.Inputs(
+                asOf = start, startingBalanceCents = 100_000L, horizonDays = 60,
+                incomes = emptyList(),
+                payments = listOf(PaymentEntity(1, "Bill", 10_000L, "Monthly", 15, "2026-12-15")),
+                simulation = params,
+            ),
+        )
+        val purchase = ScenarioOps.simulatePurchase(25_000L, start.plusDays(19), scenario)
+        assertEquals(ContractRunner.run(scenario).risk!!.safeToSpendCents, purchase.baseline.safeToSpendCents)
+        assertEquals(78_800L, purchase.baseline.safeToSpendCents)
+        assertEquals(53_800L, purchase.withPurchase.safeToSpendCents)
+        assertEquals(55_000L, purchase.withPurchase.projectedLowPointCents)
+    }
+
+    @Test
+    fun fixesOnlyTheHypotheticalExpenseEvenWithIdenticalBillsAndCategoryOverrides() {
+        val bill = ContractEvent(null, ScenarioOps.PURCHASE_EVENT_NAME, asOf, -1_000L, "expense", null, 0)
+        val scenario = baseline(deterministicParams).copy(
+            startingBalanceCents = 10_000L,
+            recurrences = emptyList(),
+            events = listOf(bill, bill.copy(inputIndex = 1, category = "food")),
+            simulation = deterministicParams.copy(
+                expenseVariationMin = 10, expenseVariationMax = 10,
+                expenseCategoryVariation = mapOf("food" to 20..20),
+            ),
+        )
+        val purchase = ScenarioOps.simulatePurchase(1_000L, asOf, scenario)
+        // The two real bills cost $11 and $12. Only the proposed $10 purchase stays fixed.
+        assertEquals(7_700L, purchase.baseline.safeToSpendCents)
+        assertEquals(6_700L, purchase.withPurchase.safeToSpendCents)
     }
 
     /** Without a simulation block the comparison still reports the deterministic forecast. */
@@ -535,7 +576,7 @@ class ScenarioOpsTest {
         )
 
         assertEquals(
-            "Not covered: this purchase drops safe to spend by \$200.00.",
+            "Your schedule already runs short. With this purchase, the projected low is -\$700.00.",
             ScenarioComparisonText.verdict(purchase),
         )
         val rows = ScenarioComparisonText.rows(purchase).toMap()

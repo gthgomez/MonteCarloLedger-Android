@@ -29,6 +29,8 @@ data class ContractEvent(
     val inputIndex: Int,
     /** Optional expense category, used for contract 1.2 per-category variation. */
     val category: String? = null,
+    /** In-memory what-if instruction only. Never accepted as a scenario JSON field. */
+    internal val fixedAmount: Boolean = false,
 ) {
     /** Contract default: income sorts first (0), expense/adjustment after (1). */
     val effectiveSequence: Int get() = sequence ?: if (type == "income") 0 else 1
