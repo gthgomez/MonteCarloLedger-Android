@@ -10,6 +10,7 @@ import com.montecarlo.ledger.data.IncomeEntity
 import com.montecarlo.ledger.data.PaymentEntity
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.processing.MonteCarloCalibration
+import com.montecarlo.ledger.scenario.ScenarioOps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,6 +83,70 @@ class ContractScenarioBridgeTest {
             transactions = transactions,
         )
     )
+
+    @Test
+    fun positiveAdjustmentCannotFundAnEarlierSameDayPurchase() {
+        val start = LocalDate.of(2027, 2, 1)
+        val day = start.plusDays(1)
+        val scenario = build(
+            startDate = start, startingBalanceCents = 10_000L, horizonDays = 7,
+            transactions = listOf(TransactionEntity(1, "Correction", 50_000L, day.toString(), "adjustment")),
+            simulation = ContractSimulationParams(runs = 10, surpriseProbabilityPpm = 0),
+        )
+        val comparison = ScenarioOps.simulatePurchase(25_000L, day, scenario)
+        // Python and Web: $100 - $250 = -$150 before the +$500 correction, ending at $350.
+        assertEquals(10_000L, comparison.baseline.safeToSpendCents)
+        assertEquals(-15_000L, comparison.withPurchase.projectedLowPointCents)
+        assertEquals(-15_000L, comparison.withPurchase.safeToSpendCents)
+        assertEquals(1_000_000L, comparison.withPurchase.probabilityNegativePpm)
+        assertEquals(day, comparison.withPurchase.firstNegativeDate)
+        val modified = ScenarioOps.applyPurchase(scenario, 25_000L, day)
+        assertEquals(35_000L, ContractRunner.run(modified).forecast.endingBalanceCents)
+    }
+
+    @Test
+    fun futureAdjustmentsOfEitherSignFollowOrdinaryExpensesAndDebtButKeepTheirDate() {
+        val day = asOf.plusDays(1).toString()
+        val loan = DebtEntity(
+            id = 1, name = "Loan", balanceCents = 1_000L, aprBasisPoints = 0,
+            minimumPaymentCents = 1_000L, dueDayOfMonth = 2,
+        )
+        for (correction in listOf(800L, -800L)) {
+            val scenario = build(
+                payments = listOf(payment(1, amountCents = 2_000L, dayOfMonth = 2, nextDate = day)),
+                incomes = listOf(income(dayOfMonth = 2, nextDate = day)),
+                debts = listOf(loan),
+                transactions = listOf(
+                    TransactionEntity(1, "Correction", correction, day, "adjustment"),
+                    TransactionEntity(2, "Purchase", -500L, day, "expense"),
+                ),
+                horizonDays = 7,
+            )
+            val events = ContractEngine.inWindowBaseEvents(scenario)
+            assertEquals(listOf(100_000L, -500L, -2_000L, -1_000L, correction), events.map { it.amountCents })
+            assertTrue(events.all { it.date == asOf.plusDays(1) })
+        }
+    }
+
+    @Test
+    fun seededVariationUsesTheBillDrawBeforeTheAdjustmentDraw() {
+        // Python/Web d31acc63. Reversing the draws yields 980 and -20 instead of 965 and -35.
+        val start = LocalDate.of(2027, 2, 1)
+        val day = start.plusDays(1).toString()
+        val scenario = build(
+            startDate = start, startingBalanceCents = 10_000L, horizonDays = 7,
+            payments = listOf(payment(1, amountCents = 5_500L, dayOfMonth = 2, nextDate = day)),
+            transactions = listOf(TransactionEntity(1, "Correction", -3_000L, day, "adjustment")),
+            simulation = ContractSimulationParams(
+                runs = 200, seed = 7, incomeVariationMin = 0, incomeVariationMax = 0,
+                expenseVariationMin = -10, expenseVariationMax = 10, surpriseProbabilityPpm = 0,
+            ),
+        )
+        val comparison = ScenarioOps.simulatePurchase(1_000L, start.plusDays(1), scenario)
+        assertEquals(965L, comparison.baseline.safeToSpendCents)
+        assertEquals(-35L, comparison.withPurchase.safeToSpendCents)
+        assertEquals(110_000L, comparison.withPurchase.probabilityNegativePpm)
+    }
 
     @Test
     fun debtMinimumKeepsTheLeapMonthAnchorAndCapsTheFinalPayment() {

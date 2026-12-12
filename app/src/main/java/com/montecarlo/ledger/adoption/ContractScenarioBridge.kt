@@ -57,6 +57,8 @@ object ContractScenarioBridge {
     private const val CONTRACT_VERSION = "2.0"
     // Other bills use the contract's default expense sequence of 1.
     private const val DEBT_MINIMUM_SEQUENCE = 2
+    // Product forecasts apply adjustments after all same-day spending, including debt minimums.
+    private const val ADJUSTMENT_SEQUENCE = DEBT_MINIMUM_SEQUENCE + 1
 
     data class Inputs(
         val startingBalanceCents: Long,
@@ -120,7 +122,7 @@ object ContractScenarioBridge {
                         date = date,
                         amountCents = transaction.amount_cents,
                         type = eventType,
-                        sequence = null,
+                        sequence = if (eventType == "adjustment") ADJUSTMENT_SEQUENCE else null,
                         inputIndex = inputIndex++,
                     )
                 )
