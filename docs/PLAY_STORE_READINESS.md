@@ -19,7 +19,7 @@
 - **Declared permissions (`app/src/main/AndroidManifest.xml`):**
   - `android.permission.POST_NOTIFICATIONS` — optional local bill/check-in reminders via WorkManager.
   - `android.permission.INTERNET` — optional, user-initiated encrypted cloud vault sync (`VaultHttpClient`). Core ledger, forecasting, CSV import, and local backups work offline.
-- **Backup / Auto Backup:** `android:allowBackup="false"` and `android:dataExtractionRules="@xml/backup_rules"` excluding root from cloud backup and device transfer.
+- **Backup / Auto Backup:** `android:allowBackup="false"` and `android:fullBackupContent="false"` disable automatic backup. On Android 12 and later, `@xml/backup_rules` explicitly excludes app files, databases, preferences, device-protected storage and app-specific external files from cloud backup and device transfer. Verify transfer behavior on the target devices. User-initiated exports and vault sync are separate.
 - **Third-party SDKs:** No analytics, advertising, crash-reporting, or bank-aggregation SDKs are declared in `app/build.gradle.kts`.
 
 ## 3. Data Safety Form Draft (Play Console)

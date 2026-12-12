@@ -46,6 +46,7 @@ import com.montecarlo.ledger.TrustSignalLevel
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.processing.CategoryBudgetRow
 import com.montecarlo.ledger.util.centsToDisplay
+import java.util.Locale
 
 
 @Composable
@@ -670,7 +671,7 @@ internal fun SpendPacingCard(
                 if (pacingResult.runwayDays.isInfinite()) {
                     "Infinite runway remaining until payday (${pacingResult.daysToPayday}d)"
                 } else {
-                    "Estimated runway: ${String.format("%.1f", pacingResult.runwayDays)} days remaining (${pacingResult.daysToPayday}d to payday)"
+                    "Estimated runway: ${String.format(Locale.getDefault(), "%.1f", pacingResult.runwayDays)} days remaining (${pacingResult.daysToPayday}d to payday)"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = GlassTokens.TextSecondary,

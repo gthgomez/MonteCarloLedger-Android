@@ -48,6 +48,7 @@ import com.montecarlo.ledger.data.OnboardingProgress
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.processing.CategoryBudgetRow
 import dev.chrisbanes.haze.HazeState
+import java.util.Locale
 
 
 @Composable
@@ -150,7 +151,7 @@ internal fun monteCarloDisplay(uiState: AppUiState): MonteCarloDisplay =
             lower = centsToDisplayWhole(uiState.monteCarlo10thCents),
             typical = centsToDisplayWhole(uiState.monteCarlo50thCents),
             higher = centsToDisplayWhole(uiState.monteCarlo90thCents),
-            risk = String.format("%.1f", uiState.probabilityNegativePct),
+            risk = String.format(Locale.getDefault(), "%.1f", uiState.probabilityNegativePct),
             withheld = false,
         )
     }

@@ -796,7 +796,7 @@ class DashboardDeriver {
             !hasIncome || !hasBills -> "Add income and bills"
             !reconciled -> "Confirm bank balance"
             safeToSpendCents < 0 -> "Shortfall projected"
-            probabilityNegativePct >= 25.0 -> "High risk (${String.format("%.0f", probabilityNegativePct)}%)"
+            probabilityNegativePct >= 25.0 -> "High risk (${String.format(Locale.getDefault(), "%.0f", probabilityNegativePct)}%)"
             runwayDays < 14 -> "Thin runway"
             else -> "Stable forecast"
         }

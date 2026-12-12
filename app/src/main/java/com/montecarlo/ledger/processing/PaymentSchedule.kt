@@ -116,7 +116,7 @@ object PaymentSchedule {
             "onetime" -> nextDate?.let {
                 val parsed = runCatching { LocalDate.parse(it) }.getOrNull()
                 if (parsed != null) {
-                    "One-time due ${parsed.format(displayDateFormatter)}"
+                    "One-time due ${parsed.format(displayDateFormatter.withLocale(Locale.getDefault()))}"
                 } else {
                     "One-time due $it"
                 }
@@ -153,5 +153,5 @@ object PaymentSchedule {
             .first { !it.isBefore(start) }
     }
 
-    private val displayDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+    private val displayDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ROOT)
 }

@@ -41,6 +41,7 @@ import com.montecarlo.ledger.GlassTokens
 import com.montecarlo.ledger.processing.MonteCarloResult
 import com.montecarlo.ledger.util.centsToDisplay
 import com.montecarlo.ledger.util.centsToDisplayWhole
+import java.util.Locale
 
 data class FanChartPoint(
     val dayIndex: Int,
@@ -118,7 +119,7 @@ fun MonteCarloFanChart(
         val first = points.first()
         val last = points.last()
         val riskPct = result?.probability_negative_pct ?: 0.0
-        "Next 90 days cash projection from ${centsToDisplay(first.medianCents)} to ${centsToDisplay(last.medianCents)}. Chance of going negative: ${String.format("%.1f", riskPct)}%."
+        "Next 90 days cash projection from ${centsToDisplay(first.medianCents)} to ${centsToDisplay(last.medianCents)}. Chance of going negative: ${String.format(Locale.getDefault(), "%.1f", riskPct)}%."
     }
 
     val chartTint = result?.let { fanChartRiskTint(it.probability_negative_pct) } ?: GlassTint.Teal
@@ -145,7 +146,7 @@ fun MonteCarloFanChart(
                     )
                     Text(
                         if (result != null) {
-                            "Projected cash range · ${String.format("%.1f", result.probability_negative_pct)}% chance of going negative"
+                            "Projected cash range · ${String.format(Locale.getDefault(), "%.1f", result.probability_negative_pct)}% chance of going negative"
                         } else {
                             "Projected cash range"
                         },
@@ -157,7 +158,7 @@ fun MonteCarloFanChart(
                 if (result != null) {
                     val riskColor = fanChartRiskColor(result.probability_negative_pct)
                     Text(
-                        "${String.format("%.1f", result.probability_negative_pct)}%",
+                        "${String.format(Locale.getDefault(), "%.1f", result.probability_negative_pct)}%",
                         style = MaterialTheme.typography.titleSmall,
                         color = riskColor,
                         fontWeight = FontWeight.Bold,
