@@ -1,7 +1,7 @@
 # MonteCarlo Ledger Privacy Policy
 
 **For:** the Android app in this repository (`com.montecarlo.ledger`).
-**Reviewed against source:** 2026-11-23.
+**Reviewed against source:** 2026-11-23. Deletion wording updated 2026-12-11.
 
 > **Publication status:** This is policy text kept in the repository. It does not
 > claim that a public URL is live, that the app is published, or that a store listing
@@ -13,7 +13,7 @@
 - **Cloud sync is optional.** It happens only when you start it, using a server,
   vault ID, and passphrase you provide.
 - **Standard Export is unencrypted.** Encrypted Backup uses a password you choose.
-- **Erase all local data does not erase everything.** Saved export files, a vault copy
+- **Erase local ledger removes the ledger on this device.** Saved export files, a vault copy
   on a server, and the app's saved vault settings are separate.
 - **No tracking SDKs in the app dependencies.** This revision does not include an
   analytics, advertising, or crash-reporting SDK.
@@ -146,7 +146,7 @@ next-bill summary. No push service is used for these local surfaces.
 
 ## Erase and deletion boundaries
 
-**Settings → Security & Privacy → Erase all local data** deletes the app's local ledger
+**Settings → Security & Privacy → Erase local ledger** deletes the app's local ledger
 tables and settings, including App Lock and reminder settings, and creates an empty
 default account. It does **not** delete:
 
@@ -161,8 +161,8 @@ If you later choose **Push**, it can replace the remote ledger with your current
 including an empty ledger after erasure, if the vault revision still matches. Replacing
 the contents is not the same as deleting the vault or its request records.
 
-Erase all local data deletes database rows; it is not a guaranteed forensic wipe of the
-device's storage.
+Erasing the ledger deletes database rows. It does not guarantee a forensic wipe of
+the device's storage.
 
 ## Accounts, tracking, and third parties
 

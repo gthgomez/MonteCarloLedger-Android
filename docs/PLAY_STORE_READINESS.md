@@ -34,7 +34,7 @@
   - **Security practices:**
     - Data is encrypted in transit (HTTPS required for remote vault servers; localhost HTTP allowed only for dev).
     - Vault snapshots are encrypted on-device before upload; encrypted local backups use PBKDF2-HMAC-SHA256 (310,000 iterations) + AES-256-GCM + HMAC-SHA256.
-    - **Deletion:** Users can delete all on-device ledger tables and settings via **Settings → Security & Privacy → Erase all local data**. Note that saved export files and remote vault copies are separate (documented in `PRIVACY.md` and `PrivacyPolicyDialog`).
+    - **Deletion** — **Settings → Security & Privacy → Erase local ledger** clears the local ledger, App Lock and reminder settings and recreates an empty default account. Exported files, remote copies and separate vault settings (ID, server URL, revision and sync fingerprints) remain. Erase sends no remote deletion request. A subsequent manual push can replace the remote ledger with an empty one. See [deletion boundaries](../PRIVACY.md#erase-and-deletion-boundaries).
 
 ## 4. Financial Features Declaration Draft (Play Console)
 

@@ -4,7 +4,7 @@
 # workflow from "Android CI" so the required "Android CI" check name and its
 # job graph are untouched.
 #
-# Signing is optional and CI-only. The same `:app:assembleRelease` command is
+# Signing is optional and CI-only. The same APK and bundle tasks are
 # run on every event, but the signing environment differs by event:
 #
 #   * pull_request — NO signing credentials are placed in the environment
@@ -95,8 +95,25 @@ jobs:
 
       # On PR events the step above is skipped, so this is an unsigned build.
       # Either way this step is the release compile gate.
-      - name: Assemble release
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Assemble release APK and Play bundle
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+
+      - name: Verify release bundle and record build identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          test -s "$bundle"
+          test -s app/build/outputs/mapping/release/mapping.txt
+          unzip -tq "$bundle"
+          for entry in BundleConfig.pb base/manifest/AndroidManifest.xml; do
+            if [[ "$(unzip -p "$bundle" "$entry" | wc -c)" -eq 0 ]]; then
+              echo "::error::Missing or empty $entry in the release bundle"
+              exit 1
+            fi
+          done
+          git rev-parse HEAD
+          sha256sum "$bundle" app/build/outputs/apk/release/*.apk
 
       - name: Report artifact signing status
         run: |

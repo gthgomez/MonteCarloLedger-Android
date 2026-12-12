@@ -677,7 +677,7 @@ private fun AppChrome(
                         onEraseAllData = {
                             viewModel.eraseAllData { result ->
                                 val message = result.fold(
-                                    onSuccess = { "All local data erased" },
+                                    onSuccess = { "Local ledger erased" },
                                     onFailure = { it.message ?: "Erase failed" },
                                 )
                                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
