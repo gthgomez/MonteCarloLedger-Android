@@ -12,7 +12,8 @@ object VaultDestructivePullMessaging {
 
     fun vaultDialogAdvisory(): String =
         "$VAULT_FORMAT_DOES_NOT_UPLOAD Create and push upload the core ledger only. " +
-            "Pull or joining an existing vault replaces the core ledger on this device."
+            "Pull or joining an existing vault replaces the core ledger on this device. " +
+            "Push can replace the remote copy, even with an empty ledger after you erase local data."
 
     fun localChangesBlockedStatus(detail: String? = null): String =
         detail?.takeIf { it.isNotBlank() } ?: VaultLocalChangesException().message!!

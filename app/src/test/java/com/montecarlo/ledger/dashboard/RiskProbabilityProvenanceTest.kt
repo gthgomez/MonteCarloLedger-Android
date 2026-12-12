@@ -62,12 +62,12 @@ class RiskProbabilityProvenanceTest {
     private fun trustText(state: com.montecarlo.ledger.AppUiState): String =
         state.trustSignals.joinToString(" | ") { "${it.label}=${it.value}: ${it.detail}" }
 
-    /** Two months of history: enough to have a basis, below the calibrated floor (3 months). */
+    /** Two complete months can influence inputs, below the three-month sufficiency threshold. */
     private fun insufficientHistory(): List<TransactionEntity> = listOf(
+        income(200_000L, "2026-06-01"),
+        expense("Rent", 100_000L, "2026-06-02", "bills"),
         income(200_000L, "2026-07-01"),
         expense("Rent", 100_000L, "2026-07-02", "bills"),
-        income(200_000L, "2026-08-01"),
-        expense("Rent", 100_000L, "2026-08-02", "bills"),
     )
 
     /** Five distinct months: above [com.montecarlo.ledger.processing.MonteCarloCalibration.MIN_CALIBRATED_MONTHS]. */
@@ -84,6 +84,8 @@ class RiskProbabilityProvenanceTest {
         val derivation = DashboardDeriver().derive(pack(insufficientHistory()), today)
         val state = derivation.uiState
         val text = trustText(state)
+        assertTrue(state.monteCarloBasisLabel!!.startsWith("Limited history"))
+        assertTrue(state.riskProbabilityProvenance!!.detail.contains("90-day estimate remains unverified"))
 
         // Pre-fix this is the ONLY provenance signal the user gets, and it never says the probability
         // is unverified — it merely names the inputs as "default assumptions".
@@ -103,6 +105,7 @@ class RiskProbabilityProvenanceTest {
             "Based on 5 months of your history",
             state.monteCarloBasisLabel,
         )
+        assertTrue(state.riskProbabilityProvenance!!.detail.contains("90-day estimate remains unverified"))
         // ...but the displayed probability has never been validated out-of-sample, and the UI must say so.
         assertTrue(
             "calibrated inputs must not imply a calibrated probability, got trust signals: ${trustText(state)}",

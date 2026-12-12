@@ -65,6 +65,14 @@ object ContractSimulation {
         val troughs = LongArray(runs)
         var negativeRuns = 0
         val days = scenario.horizonDays
+        val versionThree = scenario.contractVersion == "3.0"
+        // The base events are already ordered. A stable sort puts an appended surprise after
+        // equal-priority cash events even when filtered rows left gaps in the original indexes.
+        val pathOrder = if (versionThree || scenario.productEventOrder != null) {
+            ContractEngine.EVENT_PRIORITY
+        } else {
+            ContractEngine.EVENT_COMPARATOR
+        }
         val dailyPerRun: Array<LongArray>? =
             if (collectDaily && runs > 0) Array(runs) { LongArray(days + 1) } else null
 
@@ -73,6 +81,11 @@ object ContractSimulation {
 
             // Step 2: per-event variation in canonical order. Draws happen only for enabled branches.
             for (event in baseEvents) {
+                // Exact amounts bypass both scalar and category variation, consuming no draw.
+                if (event.fixedAmount || (versionThree && event.type == "adjustment")) {
+                    events.add(event)
+                    continue
+                }
                 var amount = event.amountCents
                 if (event.type == "income") {
                     if (params.incomeVariationMin != 0 || params.incomeVariationMax != 0) {
@@ -120,7 +133,7 @@ object ContractSimulation {
             }
 
             // Step 4 + 5: canonical order, then deterministic forecast.
-            val ordered = events.sortedWith(ContractEngine.EVENT_COMPARATOR)
+            val ordered = events.sortedWith(pathOrder)
             val forecast = ContractEngine.forecast(scenario.startingBalanceCents, ordered, scenario.asOf)
             endings[run] = forecast.endingBalanceCents
             troughs[run] = forecast.minimumBalanceCents
@@ -132,12 +145,13 @@ object ContractSimulation {
                 var current = scenario.startingBalanceCents
                 var lastIdx = 0
                 for (event in ordered) {
-                    current = ContractMoney.checkedAdd(current, event.amountCents)
                     val idx = ChronoUnit.DAYS.between(scenario.asOf, event.date).toInt() + 1
                     if (idx in 1..days) {
-                        for (k in lastIdx + 1..idx) row[k] = current
-                        if (idx <= lastIdx) row[idx] = current
-                        lastIdx = maxOf(lastIdx, idx)
+                        // Empty days retain the previous close. Only the event day gets the new balance.
+                        for (k in lastIdx + 1 until idx) row[k] = current
+                        current = ContractMoney.checkedAdd(current, event.amountCents)
+                        row[idx] = current
+                        lastIdx = idx
                     }
                 }
                 for (k in lastIdx + 1..days) row[k] = current

@@ -6,9 +6,7 @@ import org.junit.Test
 
 /**
  * MCD-0027: a version-less scenario must evaluate as the latest released contract version on
- * every engine. The Python reference and the TypeScript port both default to 2.0; the Kotlin
- * engine previously *required* the field, making hand-written version-less scenarios engine-
- * dependent. These tests pin the aligned behaviour.
+ * every engine. A malformed or unknown version must still fail validation.
  */
 class ContractDefaultVersionTest {
 
@@ -26,14 +24,14 @@ class ContractDefaultVersionTest {
     fun versionlessScenarioEvaluatesAsLatestReleasedVersion() {
         val scenario = ContractScenarioParser.parse(versionlessScenario())
         val result = ContractRunner.run(scenario)
-        assertEquals("2.0", result.contractVersion)
+        assertEquals("3.0", result.contractVersion)
     }
 
     @Test
     fun unsupportedVersionIsStillRejected() {
         val fromFuture = versionlessScenario().replace(
             "\"scenario_id\"",
-            "\"contract_version\": \"3.0\", \"scenario_id\"",
+            "\"contract_version\": \"4.0\", \"scenario_id\"",
         )
         assertThrows(ContractException::class.java) {
             ContractScenarioParser.parse(fromFuture)
@@ -43,8 +41,8 @@ class ContractDefaultVersionTest {
     @Test
     fun explicitlyMalformedVersionIsRejectedNotDefaulted() {
         // P1: only an ABSENT key takes the default. A present wrong-typed value must fail, or a
-        // caller-supplied `null`/number would silently evaluate as 2.0 while Python/TS reject it.
-        val malformedValues = listOf("null", "2.0", "2", "true", "{}", "[]", "\"3.0\"")
+        // caller-supplied null or number would silently opt the caller into the latest model.
+        val malformedValues = listOf("null", "3.0", "2.0", "2", "true", "{}", "[]", "\"3.1\"")
         for (value in malformedValues) {
             assertThrows(
                 "contract_version=$value must be rejected",

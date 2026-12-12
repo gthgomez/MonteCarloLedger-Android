@@ -29,60 +29,52 @@ screen.
 
 ## Scenario mutations and Python parity
 
-**Purchase** — Python appends
-`{"date": d, "amount_cents": -abs(amount), "type": "expense", "name": "Planned purchase"}` to a copy
-of the materialized scenario and forces the scalar expense variation to zero
-(`setdefault("expense_variation_min", 0)` / `expense_variation_max`) *precisely so the injected
-purchase consumes no RNG draw* — otherwise the extra event would shift every later draw and the
-delta would not be attributable to the purchase. `applyPurchase` mirrors both halves: the event is
-appended with `sequence = null` (contract default `1` for an expense) and `inputIndex = events.size`
-(the same lower tie-break the appended Python event gets), and the scalar expense range is zeroed
-for **both** runs.
+**Purchase** requires a positive amount in cents and a date in
+`[asOf, asOf + horizonDays)`. An invalid date would otherwise disappear during expansion,
+making the two plans look identical. The UI can present the supported date range from the
+validation error.
 
-*Documented deviation:* contract 1.2 per-category variation is not cleared. The injected purchase
-carries no category, so it still consumes no draw; the category draws taken by other events are
-identical and identically ordered in both runs, so they cancel in the delta. Clearing them would
-change the baseline away from the scenario the dashboard shows. Keeping a non-zero *scalar* range
-would instead break the draw-alignment guarantee: on the WS6 fixture, Python with
-`expense_variation_min/max = -10/10` kept in place reports a purchase delta of `-23661` cents
-instead of the true `-20000`.
+Both runs retain the original simulation parameters. Only the one proposed expense skips
+variation and consumes no random draw. Kotlin marks the new event in memory so an existing
+bill with the same date, label and amount still receives its own variation. Scenario JSON
+cannot supply this instruction. Python and Web identify the fixed event by its input position.
 
-**Paycheck delay** — Python's `_shift_first_income` moves the date of the earliest materialized
-*income event* by N days and touches nothing else. `applyPaycheckDelay` mirrors that at the contract
-level: the occurrence the income recurrence would still generate on the original date is suppressed
-with a contract 1.1 `occurrence_exclusions` entry (MCD-0024) and one explicit income event carries
-the shifted date, so exactly one paycheck moves and the rest of the schedule keeps its month anchor
-(a 1/20 paycheck delayed 25 days becomes 2/14, while 2/20 and 3/20 stay put). A shift that leaves
-the window removes the paycheck in both implementations. Edge case: with two incomes starting on the
-same day Python's stable sort keeps list order while Kotlin breaks the tie on `input_index`; both
-pick "the first one".
+The forecast should compare the resulting scheduled low and spending estimate against zero.
+A lower spending estimate alone does not mean a purchase exceeds the available amount.
+
+**Shared purchase check.** The Python/Web test
+`tests/test_cross_surface_household.py::test_purchase_comparison_is_fixed_and_matches_web`
+at `d31acc63` and Android's
+`ScenarioOpsTest.keepsBothVariableBillsAndTheExactPurchaseOnTheirOriginalDrawStream`
+use $1,000 on December 1, 2026, a monthly $100 bill on the 15th, and a $250 purchase on
+December 20. Over 60 days with 200 runs, seed 7, ±10% bill variation, zero reserve and no
+surprises, the scheduled low falls from $800 to $550. The estimated amount falls from $788
+to $538. Accidentally turning off all bill variation yields $800 and $550 for both measures.
+
+**Same-day order.** After recurrence expansion, product forecasts apply income, then spending
+including debt, then adjustments. Events within a group are compared by Unicode code point
+name, signed cents and category before variation. This keeps the seeded draws aligned with
+the Python and Web builders. Raw scenarios still use date, sequence and input index.
+
+**Paycheck delay.** The Android ledger, Python `build_scenario` and Web `evaluateIncomeDelay`
+target the first scheduled paycheck in the forecast. A posted deposit stays on its actual
+date. With no paycheck, the app reports that the comparison is unavailable. A zero-day delay
+is a no-op on Android.
+
+Android excludes the original occurrence and moves its amount once. A January 20 paycheck
+delayed by 25 days arrives on February 14. February 20 and March 20 retain their usual
+amounts and dates. The shifted paycheck keeps priority over income already on its new date.
+If it leaves the forecast window, it contributes nothing in that window.
 
 ## Python parity harness
 
-Run against the vendored reference engine (`monte_carlo_ledger/contract/engine.py`, contract 1.2)
-in the Python worktree:
+Run in the Python repository with the project installed. This fixture starts on January 1,
+2026 with $2,000, a monthly $1,500 bill on the 10th and $1,000 income on the 20th.
 
 ```python
-"""WS6 parity harness: run the Python reference contract engine on the shared WS6 fixture.
-
-The fixture is the materialized form of the Android bridge fixture used by ScenarioOpsTest:
-  as_of 2026-01-01, horizon 90, starting balance $2,000.00
-  rent   -150000 on 1/10, 2/10, 3/10
-  income +100000 on 1/20, 2/20, 3/20
-
-The second scenario is exactly what decisions.simulate_purchase builds: a copy of the first with
-one explicit expense event appended and the scalar expense variation forced to zero.
-"""
 import json
-import sys
-import types
 from datetime import date, timedelta
-
-BASE = "/home/linuxuser/MonteCarlo-Ledger/.factory-wt/base-master/monte_carlo_ledger/contract"
-pkg = types.ModuleType("mccontract")
-pkg.__path__ = [BASE]
-sys.modules["mccontract"] = pkg
-import mccontract.engine as engine  # noqa: E402
+from monte_carlo_ledger.contract import run_scenario, run_scenario_with_fixed_events
 
 SIM = {
     "runs": 500, "seed": 42,
@@ -118,7 +110,10 @@ incomes = sorted((e for e in DELAYED["events"] if e["type"] == "income"), key=la
 incomes[0]["date"] = (date.fromisoformat(incomes[0]["date"]) + timedelta(days=25)).isoformat()
 
 for label, scenario in (("baseline", BASELINE), ("with_purchase", WITH_PURCHASE), ("delayed", DELAYED)):
-    result = engine.run_scenario(scenario)
+    if label == "with_purchase":
+        result = run_scenario_with_fixed_events(scenario, {len(EVENTS)})
+    else:
+        result = run_scenario(scenario)
     print(label, json.dumps({"forecast": result["forecast"], "risk": result["risk"]}, sort_keys=True))
 ```
 
@@ -162,19 +157,16 @@ are identical to Python's materialized event list, and the simulation parameters
 Python's `decisions.DEFAULT_SIM` resolves to (`runs 500`, `seed 42`, income ±8%, expense 0%,
 surprises on).
 
-`ScenarioOpsTest.purchaseDatedOnTheAsOfDayShiftsEverySimulatedTroughByExactlyTheAmount` pins the
-draw-alignment rule on a calibrated-style fixture with a non-zero scalar expense range: with the
-purchase dated on `as_of`, every simulated trough moves by exactly the purchase amount, which cannot
-happen if the injected event consumed a draw.
+`ScenarioOpsTest.purchaseDatedOnTheAsOfDayShiftsEverySimulatedTroughByExactlyTheAmount`
+repeats the purchase with ±10% bill variation and the proposed expense on January 1.
+The baseline 10th percentile is −$813.02. It becomes −$1,013.02 after the $200 purchase.
 
-## Residual risk
+## Scope and limitations
 
-- The comparison reuses the `simulation` block of the current scenario (calibrated ranges in the
-  app), not Python's uncalibrated defaults, so absolute safe-to-spend figures differ from the Python
-  CLI. The parity claim is about *semantics and deltas*, not about identical headline numbers on a
-  calibrated ledger.
-- `scenario_inputs` is in-memory: a what-if run before the first successful derivation (or in
-  `Native` mode, or in the `Failed` state with nothing retained) reports "no canonical forecast
-  scenario is available right now".
-- The purchase comparison deliberately ignores contract 2.0 liabilities; it answers a cash-ledger
-  question and does not model debt-schedule effects.
+- Match the inputs, calibrated ranges, horizon and seed before comparing results across
+  platforms. The Python CLI defaults can differ from an Android household’s settings.
+- Comparisons require a live canonical forecast. When new inputs replace that forecast
+  or it becomes unavailable, the ViewModel clears previous results. A retained forecast
+  remains useful as history only.
+- The Android bridge includes projected debt payments in cash flow. A hypothetical
+  purchase leaves the debt repayment schedule unchanged.

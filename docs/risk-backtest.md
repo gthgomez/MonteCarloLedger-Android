@@ -1,27 +1,24 @@
 # Risk-model backtest and provenance
 
-This note describes the out-of-sample backtest for the Monte Carlo risk model and the provenance the
-dashboard carries. It records no measured values: the suite is run by the integrator, and nothing here
-claims real-world forecast accuracy.
+The dashboard estimates the lowest balance over the next **90 days**. The backtest scores
+**one completed month** at a time with a simplified timeline and no surprise expenses.
+It is an offline diagnostic. Its scores never change the dashboard’s unverified status.
 
 ## Two quantities, two runs
 
-`MonteCarloCalibrator` calibrates **monthly** income/expense variation. The dashboard displays the
-**within-month minimum** (trough) band and a path probability:
-
 | Surface | Quantity | Source |
 |---|---|---|
-| Simulation probability | chance the running balance goes below zero **at any point** | `MonteCarloEngine.runSimulation` (`probability_negative_pct`) |
-| Simulation band | percentile of each run's **minimum (trough)** balance | `minimum_balance_p10/p50/p90` → `monteCarlo10th/50th/90th` |
-| Calibrator unit | **monthly** income and expense totals | `MonteCarloCalibrator.calibrate` |
+| Live dashboard | Share of simulated paths that fall below zero at least once | `ContractRunner` and `ContractDashboardMapper` |
+| Live balance band | 10th, 50th and 90th percentiles of simulated 90-day lows | `minimum_balance_p10/p50/p90` |
+| Input variation | Monthly income and expense totals, including category ranges where supported | `MonteCarloCalibrator.calibrate` |
+| Monthly backtest | Net and trough distributions for the held-out month | `MonteCarloEngine.runSimulation` |
 
 `RiskBacktest` runs the model twice per held-out month from one calibration. Both runs disable the
 calibrator's surprise layer:
 
 - **Month-end run** — income on day 1, one expense on the last day, zero opening, no surprises. Its
   ending quantiles are the month's net quantiles under the calibrated monthly-total variation. This
-  isolates that variation from any timing approximation, so a coverage miss here is attributable to
-  calibration.
+  removes the timing approximation. A miss can still reflect a biased baseline or changed spending.
 - **Path run** — income on the training-window payday and four weekly expense buckets, starting from
   the ledger balance before the month, also without surprises. This is the only layout that can
   produce a non-degenerate trough.
@@ -74,7 +71,7 @@ warm-up.
 |---|---|---|
 | `empiricalCoverage` | fraction of held-out months whose **month-end net** fell in the nominal 80% P10-P90 band | ≈ 0.80; checks monthly variance |
 | `coverageError` | `abs(empiricalCoverage - 0.80)` | 0 is perfect |
-| `troughCoverage` | fraction whose **realized within-month minimum** fell in the model's 80% trough band | ≈ 0.80; first evidence about the displayed band |
+| `troughCoverage` | fraction whose **realized within-month minimum** fell in the model's 80% trough band | monthly timing diagnostic only |
 | `dipBrier` | mean squared error of `predictedDipProbability` vs `actualDippedNegative` | same event on both sides |
 | `dipBaseRateBrier` | Brier of the constant **training** dip rate | reference a skilled model must beat |
 | `dipSkillScore` | `1 - dipBrier / dipBaseRateBrier`; forced to `0.0` only when `dipBaseRateBrier` is exactly 0 | positive = beats training climatology; `0.0` can also mean the model merely matches a nonzero baseline |

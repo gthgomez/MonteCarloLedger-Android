@@ -2,6 +2,7 @@ package com.montecarlo.ledger.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.montecarlo.ledger.sync.VaultSyncStore
 import com.montecarlo.ledger.data.LedgerBackupSnapshot
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -1077,12 +1078,21 @@ class LedgerRepositoryTest {
     }
 
     @Test
-    fun eraseAllData_wipesAllTablesAndSettingsIncludingAppLock() = runBlocking {
+    fun eraseAllData_clearsLedgerAndAppLockButRetainsSeparateVaultSettings() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
+        val vault = VaultSyncStore(context)
         try {
+            assertTrue(vault.commitSyncState(
+                vaultId = "synthetic",
+                serverUrl = "https://vault.example",
+                revision = 7,
+                syncedFingerprint = "core",
+                androidPreservationFingerprint = "local",
+                ancestryEstablished = true,
+            ))
             val repo = LedgerRepository(db)
             db.incomeDao().insertIncome(
                 IncomeEntity(
@@ -1111,7 +1121,17 @@ class LedgerRepositoryTest {
             assertTrue(db.incomeDao().getAllIncomes().first().isEmpty())
             assertTrue(db.transactionDao().getAll().first().isEmpty())
             assertTrue(db.settingsDao().getAll().first().isEmpty())
+
+            // This is the retention boundary described in Settings and PRIVACY.md.
+            val retained = VaultSyncStore(context)
+            assertEquals("synthetic", retained.vaultId)
+            assertEquals("https://vault.example", retained.serverUrl)
+            assertEquals(7, retained.revision)
+            assertEquals("core", retained.syncedFingerprint)
+            assertEquals("local", retained.syncedAndroidPreservationFingerprint)
+            assertTrue(retained.ancestryEstablished)
         } finally {
+            vault.clear()
             db.close()
         }
     }

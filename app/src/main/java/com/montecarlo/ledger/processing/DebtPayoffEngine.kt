@@ -156,7 +156,7 @@ object DebtPayoffEngine {
                 extraDate = extraDate.plusMonths(1)
             }
 
-            // Canonical forecast (contract 2.0): the synthetic plus real events are projected as a
+            // Canonical forecast: the synthetic plus real events are projected as a
             // scenario with `as_of = today`, and the low point / first-negative date drive the guard.
             val forecast = ContractRunner.run(overdraftGuardScenario(updatedEvents, currentBalanceCents, today)).forecast
 
@@ -187,9 +187,8 @@ object DebtPayoffEngine {
     }
 
     /**
-     * Builds the canonical scenario used by the overdraft guard. Income events add their magnitude;
-     * every other event (expense/bill) subtracts its magnitude — the same running-balance rule the
-     * native forecast used. Liabilities/recurrences/simulation are intentionally omitted: the guard
+     * Builds the canonical scenario used by the overdraft guard. Income adds its magnitude, bills
+     * subtract theirs and corrections retain their sign. Liabilities and simulation are omitted: the guard
      * only needs the deterministic 90-day forecast.
      */
     private fun overdraftGuardScenario(
@@ -197,14 +196,17 @@ object DebtPayoffEngine {
         currentBalanceCents: Long,
         today: LocalDate,
     ): ContractScenario {
-        val contractEvents = events.mapIndexed { index, event ->
-            val income = event.type == "income"
+        val contractEvents = events.sortedWith(EVENT_COMPARATOR).mapIndexed { index, event ->
             ContractEvent(
                 id = null,
                 name = event.description,
                 date = event.date,
-                amountCents = if (income) abs(event.amount_cents) else -abs(event.amount_cents),
-                type = if (income) "income" else "expense",
+                amountCents = when (event.type) {
+                    "income" -> abs(event.amount_cents)
+                    "adjustment" -> event.amount_cents
+                    else -> -abs(event.amount_cents)
+                },
+                type = if (event.type == "bill") "expense" else event.type,
                 sequence = null,
                 inputIndex = index,
             )

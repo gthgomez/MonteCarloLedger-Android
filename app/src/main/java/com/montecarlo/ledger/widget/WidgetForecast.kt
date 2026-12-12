@@ -23,6 +23,7 @@ import com.montecarlo.ledger.processing.MonteCarloEngine
 import com.montecarlo.ledger.processing.MonteCarloParams
 import com.montecarlo.ledger.processing.TimelineService
 import java.time.LocalDate
+import java.util.Locale
 
 /** Neutral label shown when the canonical calculation is withheld, instead of a native number. */
 internal const val WIDGET_WITHHELD_LABEL = "Unavailable"
@@ -209,7 +210,7 @@ private fun MonteCarloCalibration.toWidgetParams(): MonteCarloParams =
 
 private fun riskLabel(safeToSpendCents: Long, probabilityNegativePct: Double): String = when {
     safeToSpendCents < 0 -> "Shortfall Projected"
-    probabilityNegativePct >= 25.0 -> "High Risk (${String.format("%.0f", probabilityNegativePct)}%)"
+    probabilityNegativePct >= 25.0 -> "High Risk (${String.format(Locale.getDefault(), "%.0f", probabilityNegativePct)}%)"
     else -> "Stable Forecast"
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,8 +101,8 @@ internal fun String.formatDateDisplay(): String {
 
 internal fun LocalDate.formatDateDisplay(): String {
     return if (year == LocalDate.now().year) {
-        String.format("%02d-%02d", monthValue, dayOfMonth)
+        String.format(Locale.ROOT, "%02d-%02d", monthValue, dayOfMonth)
     } else {
-        String.format("%02d-%02d-%04d", monthValue, dayOfMonth, year)
+        String.format(Locale.ROOT, "%02d-%02d-%04d", monthValue, dayOfMonth, year)
     }
 }

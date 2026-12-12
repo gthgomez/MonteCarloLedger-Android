@@ -16,7 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,6 +46,9 @@ internal fun ScenarioWhatIfCard(
     purchaseSimulation: PurchaseSimulation?,
     paycheckDelaySimulation: PaycheckDelaySimulation?,
     error: String?,
+    balanceConfirmed: Boolean,
+    onPurchaseEdited: () -> Unit,
+    onDelayEdited: () -> Unit,
     onCheckPurchase: (Long, LocalDate) -> Unit,
     onCheckPaycheckDelay: (Int) -> Unit,
 ) {
@@ -62,14 +67,22 @@ internal fun ScenarioWhatIfCard(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                "See how a purchase or late paycheck could change your plan. Checking a decision does not change your ledger.",
+                "These estimates leave your ledger unchanged. The odds show how often simulated balances fell below zero.",
                 style = MaterialTheme.typography.bodySmall,
                 color = GlassTokens.TextSecondary,
             )
 
+            if (!balanceConfirmed) {
+                Text(
+                    "Estimates are provisional until you confirm your bank balance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GlassTokens.TextSecondary,
+                )
+            }
             OutlinedTextField(
                 value = amountText,
                 onValueChange = {
+                    if (it != amountText) onPurchaseEdited()
                     amountText = it
                     inputError = null
                 },
@@ -81,7 +94,11 @@ internal fun ScenarioWhatIfCard(
             ScheduleDatePickerField(
                 label = "Purchase date",
                 dateText = purchaseDateText,
-                onDateSelected = { purchaseDateText = it },
+                onDateSelected = {
+                    if (it != purchaseDateText) onPurchaseEdited()
+                    purchaseDateText = it
+                    inputError = null
+                },
             )
             AppNeutralButton(
                 text = "Can I afford this?",
@@ -102,7 +119,11 @@ internal fun ScenarioWhatIfCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            purchaseSimulation?.let { simulation ->
+            // Restoring a saved form and collecting the ViewModel can happen in different frames.
+            purchaseSimulation?.takeIf {
+                it.purchaseDate.toString() == purchaseDateText &&
+                    (parseDollars(amountText) as? DollarParseResult.Valid)?.cents == it.amountCents
+            }?.let { simulation ->
                 ComparisonResult(
                     verdict = ScenarioComparisonText.verdict(simulation),
                     rows = ScenarioComparisonText.rows(simulation),
@@ -119,6 +140,7 @@ internal fun ScenarioWhatIfCard(
                 OutlinedTextField(
                     value = delayDaysText,
                     onValueChange = {
+                        if (it != delayDaysText) onDelayEdited()
                         delayDaysText = it
                         inputError = null
                     },
@@ -141,7 +163,7 @@ internal fun ScenarioWhatIfCard(
                 )
             }
 
-            paycheckDelaySimulation?.let { simulation ->
+            paycheckDelaySimulation?.takeIf { it.delayDays == delayDaysText.trim().toIntOrNull() }?.let { simulation ->
                 ComparisonResult(
                     verdict = ScenarioComparisonText.verdict(simulation),
                     rows = ScenarioComparisonText.rows(simulation),
@@ -151,6 +173,7 @@ internal fun ScenarioWhatIfCard(
             (inputError ?: error)?.let { message ->
                 Text(
                     message,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelMedium,
                     color = GlassTokens.ErrorRed,
                 )
@@ -164,6 +187,7 @@ private fun ComparisonResult(verdict: String, rows: List<Pair<String, String>>) 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             verdict,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = GlassTokens.TextPrimary,

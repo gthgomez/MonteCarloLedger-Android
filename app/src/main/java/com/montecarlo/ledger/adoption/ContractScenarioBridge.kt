@@ -17,6 +17,7 @@ import com.montecarlo.ledger.processing.MonteCarloCalibration
 import com.montecarlo.ledger.processing.RecurrenceMath
 import com.montecarlo.ledger.processing.PaymentSchedule
 import com.montecarlo.ledger.processing.ForecastEvent
+import com.montecarlo.ledger.processing.codePointOrder
 import com.montecarlo.ledger.sync.CanonicalVaultMapper
 import com.montecarlo.ledger.util.LedgerDate
 import java.time.LocalDate
@@ -47,16 +48,12 @@ import kotlin.math.roundToInt
  */
 object ContractScenarioBridge {
 
-    /**
-     * Contract revision these scenarios declare.
-     *
-     * MCD-0027: product-built scenarios stamp the latest released version, exactly like the Python
-     * and TypeScript builders. Declaring 1.2 here made an Android scenario carry different version
-     * metadata from the identical scenario built elsewhere.
-     */
-    private const val CONTRACT_VERSION = "2.0"
-    // Other bills use the contract's default expense sequence of 1.
-    private const val DEBT_MINIMUM_SEQUENCE = 2
+    // Debt minimums are ordinary expenses. Rank adjustments last among planned events,
+    // keeping the default sequence so simulated surprises still come after all planned events.
+    private val productEventOrder = compareBy<ContractEvent> { it.type == "adjustment" }
+        .thenBy(codePointOrder) { it.name.orEmpty() }
+        .thenBy { it.amountCents }
+        .thenBy(codePointOrder) { it.category.orEmpty() }
 
     data class Inputs(
         val startingBalanceCents: Long,
@@ -125,7 +122,8 @@ object ContractScenarioBridge {
                     )
                 )
             }
-        explicit.addAll(debtMinimumEvents(inputs, paymentById, representedPayments, endExclusive))
+        debtMinimumEvents(inputs, paymentById, representedPayments, endExclusive)
+            .mapTo(explicit) { it.copy(inputIndex = inputIndex++) }
 
         val recurrences = ArrayList<ContractRecurrence>()
         val exclusions = ArrayList<ContractRecurrenceExclusion>()
@@ -177,8 +175,8 @@ object ContractScenarioBridge {
             events = explicit,
             recurrences = recurrences,
             simulation = inputs.simulation,
-            contractVersion = CONTRACT_VERSION,
             occurrenceExclusions = exclusions,
+            productEventOrder = productEventOrder,
         )
     }
 
@@ -339,7 +337,7 @@ object ContractScenarioBridge {
                             date = eventDate,
                             amountCents = -shortfall,
                             type = "expense",
-                            sequence = DEBT_MINIMUM_SEQUENCE,
+                            sequence = null,
                             inputIndex = events.size,
                         ),
                     )

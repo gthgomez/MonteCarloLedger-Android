@@ -13,8 +13,9 @@ Declared in `app/build.gradle.kts` → `android.defaultConfig`:
 | `versionName` | `1.1.0` | `MAJOR.MINOR.PATCH` (SemVer-style, human-facing). MAJOR = breaking data/behavior change, MINOR = new feature, PATCH = fix. |
 | `versionCode` | `2` | Strictly increasing positive integer. Bumped on **every** Play upload; never reused and never decreased (Google Play rejects both). This is a monotonic upload counter, independent of `versionName` arithmetic. |
 
-Both values must be updated in the same commit as the release notes. The release
-CI job (`Android Release`) prints them on every run so the artifact is traceable.
+Update both values in the same commit as the release notes. Match the packaged
+manifest to these values before uploading. Android Release records the commit
+and SHA-256 of each generated APK and AAB in the build log.
 
 ## 2. Signing
 
@@ -83,7 +84,7 @@ never break because a developer lacks the keystore.
 ./gradlew :app:assembleRelease --no-daemon
 
 # Full local pre-flight:
-./gradlew --no-daemon :app:assembleRelease :app:testDebugUnitTest
+./gradlew --no-daemon :app:assembleRelease :app:bundleRelease :app:testDebugUnitTest
 ```
 
 CI:
@@ -91,8 +92,11 @@ CI:
 - `.github/workflows/android-ci.yml` — required check **"Android CI"**
   (`:app:testDebugUnitTest` + `:app:assembleDebug`). Unchanged by design.
 - `.github/workflows/android-release.yml` — **"Android Release"** — runs
-  `:app:assembleRelease --no-daemon` to keep R8/minify compiling. No
-  `continue-on-error`.
+  `:app:assembleRelease :app:bundleRelease --no-daemon`. Both tasks must succeed.
+  The job checks the R8 mapping, the archive integrity of
+  `app/build/outputs/bundle/release/app-release.aab` and the presence of its
+  nonempty configuration and base manifest. Store signing, bundle validation
+  with bundletool and installation from a Play track are separate checks.
   - On `push` / `workflow_dispatch`, if the `ANDROID_KEYSTORE_BASE64` secret is
     configured, a step decodes it to `$RUNNER_TEMP/keystore.jks` and exports the
     signing variables, so this run produces a **signed** `app-release.apk`.

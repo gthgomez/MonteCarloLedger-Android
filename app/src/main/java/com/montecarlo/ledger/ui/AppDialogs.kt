@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -153,11 +155,14 @@ internal fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("Privacy policy") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("MonteCarlo Ledger is local-first. Your ledger is stored on this device and does not need an account.")
                 Text("Cloud sync is optional and user-started. It uses the INTERNET permission and sends an encrypted ledger snapshot, vault ID, and sync metadata to the server you choose. The passphrase is not sent or saved.")
                 Text("Standard export is unencrypted; encrypted backup uses a password you choose. Both use Android's file picker.")
-                Text("Erase all local data removes on-device ledger data. It does not erase saved backup files or a vault copy on a server. The app's saved vault settings may also remain.")
+                Text("Erase local ledger removes the ledger and App Lock on this device. Saved exports, vault settings and the remote copy stay. A later push can replace the remote copy.")
                 Text("App Lock PIN is stored as a salted hash on-device only. It is not included in plaintext or encrypted backup files.")
                 Text("Policy: github.com/gthgomez/MonteCarloLedger-Android/blob/main/PRIVACY.md")
             }

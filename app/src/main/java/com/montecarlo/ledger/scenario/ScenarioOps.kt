@@ -8,10 +8,9 @@ import com.montecarlo.ledger.contract.ContractRecurrenceExclusion
 import com.montecarlo.ledger.contract.ContractResult
 import com.montecarlo.ledger.contract.ContractRunner
 import com.montecarlo.ledger.contract.ContractScenario
-import com.montecarlo.ledger.contract.ContractSimulationParams
+import com.montecarlo.ledger.domain.DomainRules
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import kotlin.math.abs
 
 /**
  * Headline contract conclusions for one scenario, in contract terms only (MC-06b / WS6).
@@ -78,32 +77,13 @@ data class PaycheckDelaySimulation(
  *
  * Python parity, operation by operation:
  *
- *  - `simulate_purchase` appends one explicit expense event
- *    `{"date": d, "amount_cents": -abs(amount), "type": "expense", "name": "Planned purchase"}` to
- *    a copy of the materialized scenario and forces the scalar expense variation range to zero in
- *    the shared simulation params (`setdefault("expense_variation_min", 0)` /
- *    `expense_variation_max`). The variation is forced off precisely so the injected purchase
- *    consumes no RNG draw, which keeps the two runs on one draw stream and makes the delta
- *    attributable to the purchase alone. [applyPurchase] mirrors both halves: the event is appended
- *    with `sequence = null` (contract default `1` for an expense) and `inputIndex = events.size`,
- *    exactly the position/lower tie-break the Python event gets when it is appended after the
- *    existing events, and the scalar expense range is zeroed on both runs.
- *    Documented deviation: contract 1.2 per-category variation is *not* cleared, because the
- *    injected purchase carries no category and therefore still consumes no draw; the category draws
- *    taken by other events are identical and identically ordered in both runs, so they cancel in
- *    the delta. Clearing them would change the baseline away from the scenario the dashboard shows.
+ *  - `simulate_purchase` validates the date before expansion, then appends one fixed expense.
+ *    Only that expense skips variation and consumes no random draw. Both runs keep the original
+ *    simulation settings, including scalar and category variation for other bills.
  *
- *  - `simulate_paycheck_delay` shifts the date of the *earliest materialized income event* later by
- *    N days and leaves everything else alone (Python `_shift_first_income`); it does not touch the
- *    simulation params. [applyPaycheckDelay] mirrors that at the contract level: the occurrence the
- *    income recurrence would otherwise generate at the original date is suppressed with a contract
- *    1.1 `occurrence_exclusions` entry (MCD-0024) and a single explicit income event carries the
- *    shifted date, so exactly one paycheck moves and the rest of the schedule keeps its anchor.
- *    Python shifts a materialized event to an arbitrary date, so a shift that leaves the window
- *    removes the paycheck from both implementations (out-of-window events are not projected).
- *    Documented edge case: with two incomes starting on the same date, Python's stable sort keeps
- *    list order while this implementation breaks the tie on `input_index` — both pick "the first
- *    one", and the choice is only observable when both incomes land on the same day.
+ *  - `simulate_paycheck_delay` moves the earliest scheduled paycheck in a ledger scenario.
+ *    A posted deposit is not a scheduled paycheck. Excluding the original occurrence must also
+ *    consume its one-time expected amount, so the next regular payday keeps its normal amount.
  */
 object ScenarioOps {
 
@@ -130,12 +110,11 @@ object ScenarioOps {
         date: LocalDate,
         baselineScenario: ContractScenario,
     ): PurchaseSimulation {
-        val baseline = baselineScenario.copy(simulation = purchaseParams(baselineScenario.simulation))
-        val withPurchaseScenario = applyPurchase(baseline, amountCents, date)
-        val baselineHeadline = headline(ContractRunner.run(baseline))
+        val withPurchaseScenario = applyPurchase(baselineScenario, amountCents, date)
+        val baselineHeadline = headline(ContractRunner.run(baselineScenario))
         val withPurchaseHeadline = headline(ContractRunner.run(withPurchaseScenario))
         return PurchaseSimulation(
-            amountCents = abs(amountCents),
+            amountCents = amountCents,
             purchaseDate = date,
             baseline = baselineHeadline,
             withPurchase = withPurchaseHeadline,
@@ -145,7 +124,7 @@ object ScenarioOps {
 
     /**
      * "What if my next paycheck is [days] late?": compares the current scenario with the same
-     * scenario where the earliest in-window income lands [days] later.
+     * scenario where the next scheduled paycheck lands [days] later.
      */
     fun simulatePaycheckDelay(
         days: Int,
@@ -155,6 +134,9 @@ object ScenarioOps {
     /** As above, for a caller that already holds the canonical baseline scenario. */
     fun simulatePaycheckDelay(days: Int, baselineScenario: ContractScenario): PaycheckDelaySimulation {
         val delayedScenario = applyPaycheckDelay(baselineScenario, days)
+        require(days == 0 || delayedScenario !== baselineScenario || baselineScenario.productEventOrder == null) {
+            "No paycheck is scheduled in this window."
+        }
         val baselineHeadline = headline(ContractRunner.run(baselineScenario))
         val delayedHeadline = headline(ContractRunner.run(delayedScenario))
         return PaycheckDelaySimulation(
@@ -165,42 +147,43 @@ object ScenarioOps {
         )
     }
 
-    /**
-     * The purchase mutation: append the dated expense event Python appends, and force the scalar
-     * expense variation off so the extra event consumes no RNG draw in either run.
-     */
+    /** Reject dates the engine would silently filter out before the comparison. */
     fun applyPurchase(
         scenario: ContractScenario,
         amountCents: Long,
         date: LocalDate,
-    ): ContractScenario = scenario.copy(
-        events = scenario.events + ContractEvent(
-            // No id and no sequence: the contract type default (`1` for an expense) applies, and the
-            // appended index is the tie-break the Python event receives when it is appended last.
+    ): ContractScenario {
+        DomainRules.validateAmountPositivity(amountCents, "Purchase amount")
+        require(scenario.horizonDays > 0) { "Choose a plan window of at least one day." }
+        require(date >= scenario.asOf && date < scenario.windowEndExclusive) {
+            "Choose a purchase date from ${scenario.asOf} through ${scenario.windowEndExclusive.minusDays(1)}."
+        }
+        val purchase = ContractEvent(
             id = null,
             name = PURCHASE_EVENT_NAME,
             date = date,
-            amountCents = -abs(amountCents),
+            amountCents = -amountCents,
             type = "expense",
             sequence = null,
             inputIndex = scenario.events.size,
-        ),
-        simulation = purchaseParams(scenario.simulation),
-    )
+            fixedAmount = true,
+        )
+        return scenario.copy(events = scenario.events + purchase)
+    }
 
     /**
-     * The paycheck-delay mutation: move the earliest in-window income [days] later, leaving every
-     * other occurrence (and the rest of the schedule's month anchor) untouched. Returns the scenario
-     * unchanged when it has no in-window income.
+     * On the ledger, only generated income occurrences are paychecks. Raw contract scenarios
+     * also support explicit income events. Keep the original scenario when there is no target.
      */
     fun applyPaycheckDelay(scenario: ContractScenario, days: Int): ContractScenario {
+        require(days >= 0) { "Enter a delay of zero or more days." }
         if (days == 0) return scenario
-        val firstIncome = ContractEngine.inWindowBaseEvents(scenario)
-            .filter { it.type == "income" }
-            .minWithOrNull(compareBy({ it.date }, { it.inputIndex }))
-            ?: return scenario
+        val ledger = scenario.productEventOrder != null
+        val firstIncome = ContractEngine.inWindowBaseEvents(scenario).firstOrNull {
+            it.type == "income" && (!ledger || it.inputIndex >= scenario.events.size)
+        } ?: return scenario
         val shiftedDate = firstIncome.date.plusDays(days.toLong())
-        val recurrenceId = scenario.recurrences.firstOrNull { it.id == firstIncome.id }?.id
+        val recurrenceId = firstIncome.id?.takeIf { firstIncome.inputIndex >= scenario.events.size }
         return if (recurrenceId != null) {
             scenario.copy(
                 events = scenario.events + ContractEvent(
@@ -209,10 +192,15 @@ object ScenarioOps {
                     date = shiftedDate,
                     amountCents = firstIncome.amountCents,
                     type = "income",
-                    sequence = null,
+                    // Web and Python move the event after sorting. It precedes later same-day pay.
+                    sequence = if (ledger) -1 else null,
                     inputIndex = scenario.events.size,
                     category = firstIncome.category,
                 ),
+                // The explicit event already carries the first occurrence's expected amount.
+                recurrences = scenario.recurrences.map {
+                    if (it.id == recurrenceId) it.copy(expectedAmountCents = null) else it
+                },
                 // Suppress the occurrence the recurrence still generates at the original date so the
                 // paycheck moves rather than duplicates (contract 1.1, MCD-0024).
                 occurrenceExclusions = scenario.occurrenceExclusions +
@@ -227,10 +215,6 @@ object ScenarioOps {
             )
         }
     }
-
-    /** The simulation params shared by both runs of a purchase comparison. */
-    internal fun purchaseParams(params: ContractSimulationParams?): ContractSimulationParams? =
-        params?.copy(expenseVariationMin = 0, expenseVariationMax = 0)
 
     private fun headline(result: ContractResult) = ScenarioHeadline(
         safeToSpendCents = result.risk?.safeToSpendCents,

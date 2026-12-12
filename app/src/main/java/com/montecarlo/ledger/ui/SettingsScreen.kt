@@ -280,8 +280,8 @@ fun SettingsScreen(
             item {
                 var showEraseConfirm by remember { mutableStateOf(false) }
                 SettingsCard(
-                    title = "Erase all local data",
-                    description = "Permanently delete all ledger data on this device.",
+                    title = "Erase local ledger",
+                    description = "Remove the ledger and App Lock from this device. Vault settings stay.",
                     icon = Icons.Default.DeleteForever,
                     onClick = { showEraseConfirm = true },
                     actionLabel = "Erase",
@@ -289,8 +289,10 @@ fun SettingsScreen(
                 )
                 if (showEraseConfirm) {
                     ConfirmDeleteDialog(
-                        title = "Erase all local data?",
-                        message = "This permanently deletes incomes, bills, transactions, goals, assets, and settings on this device. Export a backup first if you want to keep a copy. This cannot be undone.",
+                        title = "Erase local ledger?",
+                        message = "This permanently removes the ledger, App Lock and reminder settings from this device. " +
+                                "Saved exports, vault settings and the remote copy stay. " +
+                                "Pushing later can replace the remote copy with an empty ledger. Back up first.",
                         onConfirm = {
                             onEraseAllData()
                             showEraseConfirm = false

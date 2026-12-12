@@ -19,7 +19,7 @@
 - **Declared permissions (`app/src/main/AndroidManifest.xml`):**
   - `android.permission.POST_NOTIFICATIONS` — optional local bill/check-in reminders via WorkManager.
   - `android.permission.INTERNET` — optional, user-initiated encrypted cloud vault sync (`VaultHttpClient`). Core ledger, forecasting, CSV import, and local backups work offline.
-- **Backup / Auto Backup:** `android:allowBackup="false"` and `android:dataExtractionRules="@xml/backup_rules"` excluding root from cloud backup and device transfer.
+- **Backup / Auto Backup:** `android:allowBackup="false"` and `android:fullBackupContent="false"` disable automatic backup. On Android 12 and later, `@xml/backup_rules` explicitly excludes app files, databases, preferences, device-protected storage and app-specific external files from cloud backup and device transfer. Verify transfer behavior on the target devices. User-initiated exports and vault sync are separate.
 - **Third-party SDKs:** No analytics, advertising, crash-reporting, or bank-aggregation SDKs are declared in `app/build.gradle.kts`.
 
 ## 3. Data Safety Form Draft (Play Console)
@@ -34,7 +34,7 @@
   - **Security practices:**
     - Data is encrypted in transit (HTTPS required for remote vault servers; localhost HTTP allowed only for dev).
     - Vault snapshots are encrypted on-device before upload; encrypted local backups use PBKDF2-HMAC-SHA256 (310,000 iterations) + AES-256-GCM + HMAC-SHA256.
-    - **Deletion:** Users can delete all on-device ledger tables and settings via **Settings → Security & Privacy → Erase all local data**. Note that saved export files and remote vault copies are separate (documented in `PRIVACY.md` and `PrivacyPolicyDialog`).
+    - **Deletion** — **Settings → Security & Privacy → Erase local ledger** clears the local ledger, App Lock and reminder settings and recreates an empty default account. Exported files, remote copies and separate vault settings (ID, server URL, revision and sync fingerprints) remain. Erase sends no remote deletion request. A subsequent manual push can replace the remote ledger with an empty one. See [deletion boundaries](../PRIVACY.md#erase-and-deletion-boundaries).
 
 ## 4. Financial Features Declaration Draft (Play Console)
 

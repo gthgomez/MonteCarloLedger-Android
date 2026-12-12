@@ -563,7 +563,8 @@ class DashboardDeriver {
         } else if (calibration.monthsCovered == 0) {
             "Default assumptions — your history personalizes this as you log spending"
         } else {
-            "Default assumptions — ${MonteCarloCalibration.MIN_CALIBRATED_MONTHS - calibration.monthsCovered} more month(s) personalizes this"
+            val unit = if (calibration.monthsCovered == 1) "month" else "months"
+            "Limited history from ${calibration.monthsCovered} completed $unit"
         }
     }
 
@@ -630,8 +631,7 @@ class DashboardDeriver {
                 calibration.monthsCovered == 0 ->
                     "Default assumptions — no history to calibrate from yet."
                 else ->
-                    "Default assumptions — only ${calibration.monthsCovered} month(s) logged; " +
-                        "${MonteCarloCalibration.MIN_CALIBRATED_MONTHS} months calibrates the bands."
+                    "Some inputs can already reflect your history. More complete months will help estimate variation."
             },
         )
 
@@ -640,11 +640,8 @@ class DashboardDeriver {
             value = "${String.format(Locale.ROOT, "%.1f", probabilityNegativePct)}%",
             origin = AssumptionOrigin.Unverified,
             sufficiency = sufficiency,
-            detail = if (calibration.isCalibrated) {
-                "Not validated out-of-sample — treat as indicative, not calibrated."
-            } else {
-                "Built on default assumptions and not validated out-of-sample — treat as indicative."
-            },
+            detail = "This is the share of simulated plans that went below zero. " +
+                "The 90-day estimate remains unverified against real outcomes.",
         )
 
         return listOf(seedProvenance, variationProvenance, probabilityProvenance)
@@ -799,7 +796,7 @@ class DashboardDeriver {
             !hasIncome || !hasBills -> "Add income and bills"
             !reconciled -> "Confirm bank balance"
             safeToSpendCents < 0 -> "Shortfall projected"
-            probabilityNegativePct >= 25.0 -> "High risk (${String.format("%.0f", probabilityNegativePct)}%)"
+            probabilityNegativePct >= 25.0 -> "High risk (${String.format(Locale.getDefault(), "%.0f", probabilityNegativePct)}%)"
             runwayDays < 14 -> "Thin runway"
             else -> "Stable forecast"
         }

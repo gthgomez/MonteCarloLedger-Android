@@ -22,12 +22,12 @@ import com.montecarlo.ledger.data.SettingsEntity
 import com.montecarlo.ledger.data.TransactionEntity
 import com.montecarlo.ledger.data.TransactionRuleEntity
 import com.montecarlo.ledger.domain.DomainRules
+import com.montecarlo.ledger.scenario.ComparisonTask
 import com.montecarlo.ledger.scenario.PaycheckDelaySimulation
 import com.montecarlo.ledger.scenario.PurchaseSimulation
 import com.montecarlo.ledger.scenario.ScenarioOps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -124,11 +124,10 @@ class MainViewModel @JvmOverloads constructor(
     val paycheckDelaySimulation: StateFlow<PaycheckDelaySimulation?> =
         _paycheckDelaySimulation.asStateFlow()
 
-    private val _scenarioSimulationError = MutableStateFlow<String?>(null)
-    private var comparisonJob: Job? = null
+    private val comparisonTask = ComparisonTask(viewModelScope)
 
     /** Reason the last what-if comparison could not run (e.g. no canonical scenario available). */
-    val scenarioSimulationError: StateFlow<String?> = _scenarioSimulationError.asStateFlow()
+    val scenarioSimulationError: StateFlow<String?> = comparisonTask.error
 
     private val _appLockUnlocked = MutableStateFlow(false)
     val appLockUnlocked: StateFlow<Boolean> = _appLockUnlocked.asStateFlow()
@@ -504,32 +503,25 @@ class MainViewModel @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Runs [comparison] against the canonical scenario inputs of the latest derivation. A failure is
-     * surfaced through [scenarioSimulationError] rather than silently producing no result, and
-     * coroutine cancellation is never treated as a comparison failure.
-     */
+    fun clearPurchaseComparison() = comparisonTask.invalidate(_purchaseSimulation)
+
+    fun clearPaycheckDelayComparison() = comparisonTask.invalidate(_paycheckDelaySimulation)
+
+    private fun replaceScenario(inputs: ContractScenarioBridge.Inputs?) {
+        clearPurchaseComparison()
+        clearPaycheckDelayComparison()
+        _scenarioInputs.value = inputs
+    }
+
     private fun <T> runScenarioComparison(
         result: MutableStateFlow<T?>,
         comparison: (ContractScenarioBridge.Inputs) -> T,
     ) {
-        comparisonJob?.cancel()
-        result.value = null
         val inputs = _scenarioInputs.value
-        if (inputs == null) {
-            _scenarioSimulationError.value =
-                "No canonical forecast scenario is available right now, so there is nothing to compare against."
-            return
-        }
-        comparisonJob = viewModelScope.launch {
-            _scenarioSimulationError.value = null
-            try {
-                result.value = withContext(Dispatchers.Default) { comparison(inputs) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _scenarioSimulationError.value = e.message ?: "Unable to run this comparison."
-            }
+        comparisonTask.run(result) {
+            comparison(checkNotNull(inputs) {
+                "The current forecast is unavailable. Please try again when it updates."
+            })
         }
     }
 
@@ -596,17 +588,12 @@ class MainViewModel @JvmOverloads constructor(
                 val nextScenario = derivation.scenarioInputs.takeIf {
                     derivation.uiState.canonicalForecastStatus == CanonicalForecastStatus.Live
                 }
-                if (_scenarioInputs.value != nextScenario) {
-                    comparisonJob?.cancel()
-                    _purchaseSimulation.value = null
-                    _paycheckDelaySimulation.value = null
-                    _scenarioSimulationError.value = null
-                    _scenarioInputs.value = nextScenario
-                }
+                if (_scenarioInputs.value != nextScenario) replaceScenario(nextScenario)
                 _uiState.value = derivation.uiState
                 refreshGlanceWidget()
             }.catch { e ->
                 if (e is CancellationException) throw e
+                replaceScenario(null)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = e.message ?: "Unable to update dashboard.",
