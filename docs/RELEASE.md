@@ -34,8 +34,7 @@ precedence, from:
    The release workflow does **not** accept a keystore *path* as a secret: a path
    secret would name a file that does not exist on the ephemeral runner, so the
    signed build would fail with "keystore not found". It stores
-   `ANDROID_KEYSTORE_BASE64` instead, and a step gated to **non-PR events**
-   (`push`, `workflow_dispatch`) decodes it onto the runner and exports the
+   `ANDROID_KEYSTORE_BASE64` instead, and a step gated to **manual dispatch on main with sign_release selected** decodes it onto the runner and exports the
    `ANDROID_KEYSTORE_PATH` / alias / password variables for the build. On
    `pull_request` that step is skipped, so PR builds carry **no** signing
    credentials and stay unsigned (the release compile gate still runs). Secret
@@ -69,8 +68,7 @@ never break because a developer lacks the keystore.
 - The build never logs passwords or key material — only the keystore path and
   alias, and only when signing is enabled.
 - The release workflow passes secrets through step `env:` / `$GITHUB_ENV` rather
-  than interpolating them into shell text, and exposes them only on non-PR
-  events, so a pull request cannot read them.
+  than interpolating them into shell text, and exposes them only on explicitly signed manual builds on main, so a pull request cannot read them.
 - Do not commit a keystore. Back it up in a password manager / secret store: a
   lost Play signing key cannot be recovered (only rotated via Play App Signing).
 
@@ -97,10 +95,10 @@ CI:
   `app/build/outputs/bundle/release/app-release.aab` and the presence of its
   nonempty configuration and base manifest. Store signing, bundle validation
   with bundletool and installation from a Play track are separate checks.
-  - On `push` / `workflow_dispatch`, if the `ANDROID_KEYSTORE_BASE64` secret is
+  - On manual dispatch from main with `sign_release` selected, if the `ANDROID_KEYSTORE_BASE64` secret is
     configured, a step decodes it to `$RUNNER_TEMP/keystore.jks` and exports the
     signing variables, so this run produces a **signed** `app-release.apk`.
-  - On `pull_request`, the signing step is skipped — no credentials reach the
+  - On `pull_request` and `push`, the signing step is skipped — no credentials reach the
     environment — and the same command produces an unsigned
     `app-release-unsigned.apk`. The release compile gate still runs for PRs.
 

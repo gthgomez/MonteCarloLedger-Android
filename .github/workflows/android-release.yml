@@ -7,10 +7,10 @@
 # Signing is optional and CI-only. The same APK and bundle tasks are
 # run on every event, but the signing environment differs by event:
 #
-#   * pull_request — NO signing credentials are placed in the environment
+#   * pull_request and push — NO signing credentials are placed in the environment
 #     (a same-repo PR could otherwise exfiltrate them). The job still runs the
 #     full release compile gate and produces app-release-unsigned.apk.
-#   * push / workflow_dispatch — if the ANDROID_KEYSTORE_BASE64 secret is set, a
+#   * manual main dispatch with sign_release selected — if the ANDROID_KEYSTORE_BASE64 secret is set, a
 #     step decodes it to $RUNNER_TEMP/keystore.jks and exports
 #     ANDROID_KEYSTORE_PATH / alias / passwords, so the build produces a signed
 #     app-release.apk. If the secret is unset the build is unsigned and still
@@ -28,6 +28,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      sign_release:
+        description: Sign this build with the release key (main only)
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: android-release-${{ github.workflow }}-${{ github.ref }}
@@ -64,14 +70,14 @@ jobs:
 
       # Decode the base64 keystore secret onto the ephemeral runner and export
       # the ANDROID_KEYSTORE_* variables for the build step. Restricted to
-      # non-PR events: on pull_request this step is skipped entirely, so the
+      # explicit signed builds on main. Automatic events skip this step so the
       # signing environment is never present for PR builds.
       #
       # Secret values are passed in via `env:` (never interpolated into the
       # script text) and are never echoed; only the alias and the (non-secret)
       # materialized path are logged.
-      - name: Materialize release keystore (non-PR only)
-        if: github.event_name != 'pull_request'
+      - name: Materialize release keystore (manual opt-in on main only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_release
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -112,6 +118,13 @@ jobs:
               exit 1
             fi
           done
+          if [[ "${{ github.event_name }}" != workflow_dispatch ]]; then
+            test -s app/build/outputs/apk/release/app-release-unsigned.apk
+            if unzip -Z1 "$bundle" | grep -Ei '^META-INF/[^/]+[.](RSA|DSA|EC)$'; then
+              echo "::error::Unexpected signature in automatic bundle"
+              exit 1
+            fi
+          fi
           git rev-parse HEAD
           sha256sum "$bundle" app/build/outputs/apk/release/*.apk
 
@@ -121,7 +134,7 @@ jobs:
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
             echo "Release output: SIGNED (app-release.apk)"
           elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            echo "Release output: UNSIGNED (app-release-unsigned.apk) — no signing secrets configured."
+            echo "Release output: UNSIGNED (app-release-unsigned.apk)."
           else
             echo "::error::No release APK produced."
             exit 1
