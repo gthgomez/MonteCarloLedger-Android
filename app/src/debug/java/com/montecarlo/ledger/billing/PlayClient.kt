@@ -52,6 +52,7 @@ internal class PlayClient(
     )
 
     fun quote(account: String, period: String, receiveQuote: (Quote?) -> Unit) {
+        if (!LICENSE_TEST_TRACK_AUTHORIZED) return receiveQuote(null)
         val product = QueryProductDetailsParams.Product.newBuilder()
             .setProductId("ledger_plus")
             .setProductType(BillingClient.ProductType.SUBS)
@@ -96,6 +97,7 @@ internal class PlayClient(
         }
 
     fun restore() {
+        if (!LICENSE_TEST_TRACK_AUTHORIZED) return failure(Outcome.Disabled)
         if (client.isReady) return query()
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
@@ -114,6 +116,7 @@ internal class PlayClient(
     }
 
     suspend fun acknowledge(token: String): Boolean = suspendCoroutine { continuation ->
+        if (!LICENSE_TEST_TRACK_AUTHORIZED) return@suspendCoroutine continuation.resume(false)
         val params = AcknowledgePurchaseParams.newBuilder().setPurchaseToken(token).build()
         client.acknowledgePurchase(params) {
             continuation.resume(it.responseCode == BillingClient.BillingResponseCode.OK)
