@@ -1,6 +1,13 @@
 package com.montecarlo.ledger.data
 
 import android.content.Context
+import com.montecarlo.ledger.adoption.ContractScenarioBridge
+import com.montecarlo.ledger.contract.ContractEngine
+import com.montecarlo.ledger.contract.ContractException
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
@@ -714,5 +721,76 @@ class LedgerRepositoryLinkIntegrityTest {
         assertNotNull(db.transactionDao().getById(20))
         assertEquals(20, db.billOccurrenceDao().getById(21)?.transaction_id)
         assertEquals(1, db.billOccurrenceDao().getById(21)?.is_paid)
+    }
+
+    @Test
+    fun repeatedMarchRestoreAndReversalPreserveOriginalSlotAndSameNamedNeighbor() = runBlocking {
+        val march = LocalDate.of(2026, 3, 1)
+        val rent = monthlyPayment().copy(name = "Rent")
+        suspend fun projectedDates(): List<String> {
+            val scenario = ContractScenarioBridge.build(
+                ContractScenarioBridge.Inputs(
+                    startingBalanceCents = 0, asOf = march, incomes = emptyList(),
+                    payments = repo.allPayments.first(), billOccurrences = repo.allBillOccurrences.first(),
+                    horizonDays = 61,
+                )
+            )
+            return ContractEngine.inWindowBaseEvents(scenario).map { it.date.toString() }
+        }
+        for (moved in listOf(false, true)) {
+            repo.restoreBackup(snapshot(
+                payments = listOf(rent, rent.copy(id = 2)),
+                occurrences = listOf(occurrence(paid = false)),
+            ))
+            repo.setPlanningReserve(2_500L)
+            if (moved) repo.rescheduleBillOccurrence(1, "2026-03-18")
+            val paid = repo.payBillOccurrence(1)
+            assertEquals(paid, repo.payBillOccurrence(1))
+            val payload = repo.exportCrossPlatformVaultJson("2026-03-01T00:00:00Z")
+            repeat(2) {
+                repo = LedgerRepository(db)
+                repo.restoreCrossPlatformVaultJson(payload)
+                repo.syncBillOccurrences(march)
+                assertEquals(2_500L, repo.balanceState.first().reserveCents)
+                assertEquals(-10_000L, repo.allTransactions.first().single().amount_cents)
+                assertEquals(listOf("2026-03-15", "2026-04-15", "2026-04-15"), projectedDates())
+            }
+            val debit = repo.allTransactions.first().single()
+            repo.setBankBalance(-10_000L)
+            repeat(2) { repo.deleteTransaction(debit) }
+            assertEquals(0L, repo.getBankBalanceCents())
+            assertTrue(repo.allTransactions.first().isEmpty())
+            repo.syncBillOccurrences(march)
+            assertEquals(
+                listOf("2026-03-15", if (moved) "2026-03-18" else "2026-03-15", "2026-04-15", "2026-04-15"),
+                projectedDates(),
+            )
+        }
+    }
+
+    @Test
+    fun aStalePayTapCannotPostAfterSkipAndBalanceOverflowRollsBack() = runBlocking {
+        repo.restoreBackup(snapshot(
+            payments = listOf(monthlyPayment()),
+            occurrences = listOf(occurrence(paid = false)),
+        ))
+        repo.setBankBalance(-Long.MAX_VALUE)
+        assertTrue(runCatching { repo.payBillOccurrence(1) }.exceptionOrNull() is ContractException)
+        assertEquals(0, repo.allBillOccurrences.first().single().is_paid)
+        assertEquals(-Long.MAX_VALUE, repo.getBankBalanceCents())
+        repo.skipBillOccurrence(1)
+        assertTrue(runCatching { repo.payBillOccurrence(1) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(repo.allTransactions.first().isEmpty())
+    }
+
+    @Test
+    fun concurrentStatementRetriesKeepLegitimateIdenticalChargesExactlyOncePerCopy() = runBlocking {
+        repo.setBankBalance(50_000L)
+        val statement = List(2) { expense(0) }
+        List(3) { async(Dispatchers.IO) { repo.importTransactions(statement) } }.awaitAll()
+        assertEquals(2, repo.allTransactions.first().size)
+        repo.importTransactions(statement.map { it.copy(category = "rent") })
+        assertEquals(2, repo.allTransactions.first().size)
+        assertEquals(30_000L, repo.getBankBalanceCents())
     }
 }

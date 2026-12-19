@@ -124,7 +124,7 @@ fun PlanningScreen(
                 )
             }
             item {
-                PaycheckWindowCard(windows = uiState.cashFlowWindows.take(4))
+                PaycheckWindowCard(uiState.cashFlowWindows.take(4), uiState.windowPacingNotice)
             }
             item {
                 GoalSummaryCard(
@@ -193,7 +193,7 @@ fun PlanningScreen(
 }
 
 @Composable
-private fun PaycheckWindowCard(windows: List<CashFlowWindow>) {
+private fun PaycheckWindowCard(windows: List<CashFlowWindow>, notice: String?) {
     GlassCard(
         modifier = Modifier.heightIn(min = 220.dp),
         tint = if (windows.any { it.shortfallCents > 0 }) GlassTint.Error else GlassTint.Cyan,
@@ -202,7 +202,7 @@ private fun PaycheckWindowCard(windows: List<CashFlowWindow>) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Paycheck windows", style = MaterialTheme.typography.titleLarge, color = GlassTokens.TextPrimary)
             Text(
-                "Each row sets aside bills and debt payments before the next paycheck, then shows a daily planning amount for that stretch.",
+                notice ?: "Daily figures use the lowest scheduled balance in each window. Later bills and surprises may reduce your cushion.",
                 style = MaterialTheme.typography.bodySmall,
                 color = GlassTokens.TextSecondary,
             )
@@ -211,7 +211,7 @@ private fun PaycheckWindowCard(windows: List<CashFlowWindow>) {
             } else {
                 windows.forEachIndexed { index, window ->
                     if (index > 0) HorizontalDivider(color = GlassTokens.DividerColor)
-                    PaycheckWindowRow(window)
+                    PaycheckWindowRow(window, showPacing = notice == null)
                 }
             }
         }
@@ -219,7 +219,7 @@ private fun PaycheckWindowCard(windows: List<CashFlowWindow>) {
 }
 
 @Composable
-private fun PaycheckWindowRow(window: CashFlowWindow) {
+private fun PaycheckWindowRow(window: CashFlowWindow, showPacing: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -250,7 +250,7 @@ private fun PaycheckWindowRow(window: CashFlowWindow) {
                 color = if (window.shortfallCents > 0) GlassTokens.ErrorRed else GlassTokens.TextSecondary,
             )
         }
-        Text(
+        if (showPacing) Text(
             "${centsToDisplay(window.dailyPacingCents)}/day",
             style = MaterialTheme.typography.titleSmall,
             color = if (window.shortfallCents > 0) GlassTokens.ErrorRed else GlassTokens.CyanBright,

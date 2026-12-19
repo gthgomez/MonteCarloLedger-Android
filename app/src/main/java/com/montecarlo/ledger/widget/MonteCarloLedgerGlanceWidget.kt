@@ -127,6 +127,9 @@ class MonteCarloLedgerGlanceWidget : GlanceAppWidget() {
                 today = today,
                 contractForecastEnabled = contractForecastEnabled,
                 forecastSeedCents = forecastOpeningCents,
+                reserveCents = com.montecarlo.ledger.data.planningReserve(
+                    settings[com.montecarlo.ledger.data.PLANNING_RESERVE],
+                ),
                 incomes = incomes,
                 payments = payments,
                 occurrences = occurrences,
@@ -209,7 +212,7 @@ class MonteCarloLedgerGlanceWidget : GlanceAppWidget() {
                 horizontalAlignment = Alignment.Start,
             ) {
                 Text(
-                    text = "Safe-to-Spend",
+                    text = "Estimate",
                     style = TextStyle(
                         color = ColorProvider(Color(0xFF94A3B8)),
                         fontSize = 12.sp,

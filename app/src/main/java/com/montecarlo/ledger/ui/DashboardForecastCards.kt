@@ -60,7 +60,7 @@ internal fun PlanAheadCard(uiState: AppUiState) {
         modifier = Modifier
             .heightIn(min = UiLayoutTokens.DashboardSupportCardMinHeight)
             .semantics {
-                stateDescription = "Daily budget: $paDailyBudgetStr per day until ${uiState.nextPaydayLabel}"
+                stateDescription = uiState.spendingWarning ?: "Daily budget: $paDailyBudgetStr per day until ${uiState.nextPaydayLabel}"
             },
         tint = if ((currentWindow?.shortfallCents ?: 0) > 0) GlassTint.Error else GlassTint.Cyan,
         surfaceStyle = GlassSurfaceStyle.Standard
@@ -85,7 +85,7 @@ internal fun PlanAheadCard(uiState: AppUiState) {
                 }
             }
             Text(
-                "${centsToDisplay(uiState.dailyBudgetCents)} / day",
+                uiState.spendingWarning ?: "${centsToDisplay(uiState.dailyBudgetCents)} / day",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = if ((currentWindow?.shortfallCents ?: 0) > 0) GlassTokens.ErrorRed else GlassTokens.CyanBright
@@ -114,7 +114,7 @@ internal fun PlanAheadCard(uiState: AppUiState) {
         AlertDialog(
             onDismissRequest = { showHelp = false },
             title = { Text("How we calculate your daily budget", color = GlassTokens.TextPrimary) },
-            text = { Text("We look at your current balance minus all upcoming bills until your next paycheck. That remaining amount, divided by the days until payday, gives you a safe daily spend. If your bills exceed your balance, we show the projected shortfall instead.", color = GlassTokens.TextSecondary) },
+            text = { Text("The 90-day simulation estimates a low balance after bills, debt payments and possible surprises. We subtract your reserve and spread positive room over the days to payday (30 days if unknown). A borderline estimate needs review. Legacy mode uses only the scheduled paycheck window.", color = GlassTokens.TextSecondary) },
             confirmButton = {
                 TextButton(onClick = { showHelp = false }) { Text("Got it") }
             }

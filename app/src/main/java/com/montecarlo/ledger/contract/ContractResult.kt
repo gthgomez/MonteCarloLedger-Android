@@ -27,6 +27,9 @@ data class ContractRiskResult(
     val endingBalanceP90Cents: Long,
     val projectedLowPointCents: Long,
     val safeToSpendCents: Long,
+    /** Local decision diagnostics only. The versioned JSON result stays unchanged. */
+    val samplingCaution: Boolean = false,
+    val reserveCents: Long = 0L,
 )
 
 /** Canonical result (`schemas/result.schema.json`). */

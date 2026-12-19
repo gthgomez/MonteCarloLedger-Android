@@ -92,7 +92,7 @@ internal fun DashboardActionCenterCard(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Unlock trusted safe-to-spend",
+                            "Update the spending estimate",
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassTokens.TextDim,
                         )

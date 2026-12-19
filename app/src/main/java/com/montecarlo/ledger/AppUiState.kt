@@ -28,6 +28,8 @@ data class AppUiState(
      * CashFlowWindow.safeToSpendCents, which is per-window pacing.
      */
     val safeToSpendCents: Long = 0L,
+    val planningReserveCents: Long? = 0L,
+    val spendingWarning: String? = null,
     val incomeContributionCents: Long = 0L,
     val upcomingBills: List<String> = emptyList(),
     val nextPaydayLabel: String = "",
@@ -39,6 +41,7 @@ data class AppUiState(
     val probabilityNegativePct: Double = 0.0,
     val projectedTroubleDateLabel: String? = null,
     val firstNegativeDateLabel: String? = null,
+    val lowestBalanceEvent: String? = null,
     val lowestBalanceDateLabel: String? = null,
     val bankLedgerMismatch: Boolean = false,
     /** cents: cash ledger balance - bankBalanceCents when bankLedgerMismatch is true, else 0 */
@@ -113,6 +116,16 @@ data class AppUiState(
      */
     val assumptionProvenance: List<AssumptionProvenance> = emptyList(),
 ) {
+    /** Per-paycheck pacing is deterministic. Do not advertise it over a tighter plan. */
+    val windowPacingNotice: String?
+        get() = when {
+            spendingWarning != null -> spendingWarning
+            planningReserveCents != 0L -> "Use the dashboard estimate to account for your cash reserve."
+            safeToSpendCents <= 0L -> "The full forecast has no room for extra spending."
+            !isBalanceReconciled || bankLedgerMismatch -> "Confirm your balance before planning extra spending."
+            else -> null
+        }
+
     /** The provenance row for the displayed overdraft probability, if any (WS4). */
     val riskProbabilityProvenance: AssumptionProvenance?
         get() = assumptionProvenance.firstOrNull { it.label == AssumptionProvenance.RISK_PROBABILITY_LABEL }

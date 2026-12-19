@@ -72,6 +72,26 @@ class ContractAdoptionDashboardTest {
     }
 
     @Test
+    fun aPositiveLowAboveZeroButBelowReserveWarnsAndDoesNotFundDailyPacing() = runBlocking {
+        val reporting = pack().copy(
+            incomes = emptyList(), payments = emptyList(), txns = emptyList(),
+            balanceState = LedgerRepository.BalanceState(50_000L, true, reserveCents = 25_000L),
+            debts = listOf(DebtEntity(1, "Loan", 30_000L, 0, 30_000L, 10)),
+        )
+        val deriver = DashboardDeriver()
+        val result = deriver.derive(reporting, today)
+        assertEquals(20_000L, result.uiState.forecastLowestBalanceCents)
+        assertEquals(25_000L, result.scenarioInputs?.simulation?.reserveCents)
+        assertTrue(result.uiState.actionCenter.safeToSpendCaption.contains("reserve"))
+        assertEquals(0L, result.uiState.dailyBudgetCents)
+        assertEquals(0, result.uiState.runwayDays)
+        assertTrue(result.uiState.windowPacingNotice.orEmpty().contains("reserve"))
+        assertEquals("Loan", result.uiState.lowestBalanceEvent)
+        val corrupt = reporting.copy(balanceState = reporting.balanceState.copy(reserveCents = null))
+        assertEquals(CanonicalForecastStatus.Failed, deriver.derive(corrupt, today).uiState.canonicalForecastStatus)
+    }
+
+    @Test
     fun dashboardHeadlineMatchesCanonicalContractResult() = runBlocking {
         val reporting = pack()
         val derivation = DashboardDeriver().derive(reporting, today, contractForecastEnabled = true)

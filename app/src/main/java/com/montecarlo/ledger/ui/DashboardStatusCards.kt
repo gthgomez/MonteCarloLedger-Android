@@ -277,6 +277,9 @@ internal fun SetupCompleteCard(
                 modifier = Modifier.semantics { heading() }
             )
             when {
+                uiState.spendingWarning != null -> {
+                    Text(uiState.spendingWarning, style = MaterialTheme.typography.bodyMedium, color = GlassTokens.ErrorRed)
+                }
                 actionCenterVisible && !reconciled -> {
                     Text(
                         "Upcoming bills total ${centsToDisplay(billBurden)}. " +
@@ -295,14 +298,14 @@ internal fun SetupCompleteCard(
                 }
                 actionCenterVisible -> {
                     Text(
-                        "Bills and debt payments (${centsToDisplay(billBurden)}) before your next payday.",
+                        "Bills and debt payments (${centsToDisplay(billBurden)}) over 90 days.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GlassTokens.TextSecondary,
                     )
                 }
                 !reconciled -> {
                     Text(
-                        "Confirm your bank balance to unlock a trusted safe-to-spend figure. " +
+                        "Confirm your bank balance to update the estimate. " +
                             "Numbers below use your app total and may look low until you do.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GlassTokens.TextSecondary,
@@ -320,7 +323,7 @@ internal fun SetupCompleteCard(
                 else -> {
                     Text(
                         "After bills and debt payments (${centsToDisplay(billBurden)}), " +
-                            "you have about ${centsToDisplay(safeToSpend)} you can spend or save.",
+                            "the estimated cushion is ${centsToDisplay(safeToSpend)}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = GlassTokens.TextSecondary,
                     )
@@ -335,15 +338,18 @@ internal fun SetupCompleteCard(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             when {
-                                !reconciled -> "Provisional safe-to-spend"
+                                uiState.spendingWarning != null -> "Review plan"
+                                !reconciled -> "Provisional estimate"
                                 overPlan -> "Could dip short by"
-                                else -> "Safe to spend"
+                                else -> "Estimated cushion"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = GlassTokens.TextDim
                         )
                         Text(
-                            if (overPlan) {
+                            if (uiState.spendingWarning != null) {
+                                "—"
+                            } else if (overPlan) {
                                 "${centsToDisplay(-safeToSpend)}"
                             } else {
                                 "${centsToDisplay(safeToSpend)}"
@@ -365,7 +371,7 @@ internal fun SetupCompleteCard(
                 ) {
                     Text("Daily budget", style = MaterialTheme.typography.labelSmall, color = GlassTokens.TextDim)
                     Text(
-                        if (!reconciled) "—" else "${centsToDisplay(dailyBudget)} / day",
+                        if (!reconciled || uiState.spendingWarning != null) "—" else "${centsToDisplay(dailyBudget)} / day",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         color = GlassTokens.CyanBright
@@ -438,11 +444,12 @@ internal fun MonitoringModeCard(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         FriendlyTechnicalLabel(
-                            if (uiState.isBalanceReconciled) "Safe to spend" else "Provisional",
+                            if (uiState.isBalanceReconciled) "Estimated cushion" else "Provisional",
                             "forecast-safe amount",
                         )
                         Text(
                             when {
+                                uiState.spendingWarning != null -> "Review forecast"
                                 !uiState.isBalanceReconciled -> "Confirm balance"
                                 uiState.safeToSpendCents < 0 ->
                                     "Short ${centsToDisplay(-uiState.safeToSpendCents)}"

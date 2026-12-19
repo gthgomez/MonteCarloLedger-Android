@@ -125,8 +125,8 @@ class ContractScenarioBridgeTest {
                 horizonDays = 7,
             )
             val events = ContractEngine.inWindowBaseEvents(scenario)
-            // Same-day expenses share a rank: Loan, Purchase, Rent, then the correction.
-            assertEquals(listOf(100_000L, -1_000L, -500L, -2_000L, correction), events.map { it.amountCents })
+            // Same-day expenses share a rank: Purchase, Loan, Rent, then the correction.
+            assertEquals(listOf(100_000L, -500L, -1_000L, -2_000L, correction), events.map { it.amountCents })
             assertTrue(events.all { it.date == asOf.plusDays(1) })
         }
     }
@@ -140,7 +140,7 @@ class ContractScenarioBridgeTest {
         )
         val params = ContractScenarioBridge.simulationParams(MonteCarloCalibrator.calibrate(history, start))
         // Python/Web d31acc63, 500 runs, seed 42, ±10%, 500000 ppm surprises of 900..1400 cents.
-        // Changing only the name swaps which expense gets each draw and the sign of safe-to-spend.
+        // A display rename used to swap draws, producing +23 cents and 98,000 ppm.
         fun forecast(name: String) = build(
             startDate = start, startingBalanceCents = 13_850L, simulation = params,
             transactions = listOf(TransactionEntity(3, "Zulu", -5_500L, "2027-02-02", "expense")),
@@ -152,13 +152,13 @@ class ContractScenarioBridgeTest {
         assertEquals(-29L, risk.safeToSpendCents)
         assertEquals(104_000L, risk.negativeBalanceProbabilityPpm)
         val control = requireNotNull(ContractRunner.run(last).risk)
-        assertEquals(23L, control.safeToSpendCents)
-        assertEquals(98_000L, control.negativeBalanceProbabilityPpm)
+        assertEquals(-29L, control.safeToSpendCents)
+        assertEquals(104_000L, control.negativeBalanceProbabilityPpm)
         assertEquals(ContractRunner.run(first).forecast, ContractRunner.run(last).forecast)
     }
 
     @Test
-    fun expandedExpensesUseCodePointNameThenSignedCentsThenCategoryWithoutRenumbering() {
+    fun expandedExpensesUseMagnitudeThenCategoryWithoutRenumbering() {
         val day = asOf.plusDays(1).toString()
         val bills = listOf(
             payment(1, 800L, dayOfMonth = 2, nextDate = day),
@@ -176,10 +176,10 @@ class ContractScenarioBridgeTest {
         )
         val events = ContractEngine.inWindowBaseEvents(scenario)
         assertEquals(
-            listOf("transaction-3", "payment-3", "payment-2", "payment-1", "transaction-2", "transaction-1"),
+            listOf("transaction-1", "transaction-2", "transaction-3", "payment-2", "payment-1", "payment-3"),
             events.map { it.id },
         )
-        assertEquals(listOf(2, 5, 4, 3, 1, 0), events.map { it.inputIndex })
+        assertEquals(listOf(0, 1, 2, 4, 3, 5), events.map { it.inputIndex })
         // Raw contract callers retain their own input order and any explicit sequence override.
         val raw = ContractScenario("raw", asOf, 0L, 7, scenario.events, scenario.recurrences, null)
         assertEquals((0..5).toList(), ContractEngine.inWindowBaseEvents(raw).map { it.inputIndex })
@@ -203,15 +203,15 @@ class ContractScenarioBridgeTest {
         assertEquals(listOf(0, 1, 2), scenario.events.map { it.inputIndex })
         val events = ContractEngine.inWindowBaseEvents(scenario)
         assertEquals(listOf("income-2", "income-1"), events.take(2).map { it.id })
-        assertEquals(listOf(4, 3, 1, 2, 0), events.map { it.inputIndex })
+        assertEquals(listOf(4, 3, 0, 1, 2), events.map { it.inputIndex })
     }
 
     @Test
     fun aLaterPositiveAdjustmentCannotMaskAnEarlierSameDayShortfall() {
         val day = asOf.plusDays(1)
         val transactions = listOf(
-            TransactionEntity(1, "Zulu", 50_000L, day.toString(), "adjustment"),
-            TransactionEntity(2, "Alpha", -25_000L, day.toString(), "adjustment"),
+            TransactionEntity(1, "Alpha", 50_000L, day.toString(), "adjustment"),
+            TransactionEntity(2, "Zulu", -25_000L, day.toString(), "adjustment"),
         )
         for (posted in listOf(transactions, transactions.reversed())) {
             val scenario = build(startingBalanceCents = 10_000L, transactions = posted)

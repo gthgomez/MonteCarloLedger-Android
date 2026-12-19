@@ -7,16 +7,18 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.max
 
-private val adjustmentOrder = compareBy<ForecastEvent, String>(codePointOrder) { it.description }
-    .thenBy { it.amount_cents }
+// Native events use positive magnitudes for expenses, unlike contract events.
 internal val EVENT_COMPARATOR = compareBy<ForecastEvent> { it.date }
     .thenBy { it.type != "income" }
     .thenBy { it.type == "adjustment" }
-    .thenComparator { a, b -> if (a.type == "adjustment") adjustmentOrder.compare(a, b) else 0 }
+    .thenBy { it.amount_cents }
+    .thenBy(codePointOrder) { it.category.orEmpty() }
+    .thenBy(codePointOrder) { it.description }
 
 data class BalanceForecastRow(
     val date: LocalDate,
     val balanceCents: Long,
+    val eventName: String? = null,
 )
 
 data class ForecastSummary(
@@ -39,7 +41,15 @@ data class ForecastSummary(
      * back to [projectedLowPointCents] (labeled as a low point) rather than call it spendable.
      */
     val safeToSpendCents: Long? = null,
-)
+    val samplingCaution: Boolean = false,
+    val reserveCents: Long = 0L,
+) {
+    val reserveAtRisk: Boolean get() = reserveCents > 0L &&
+        (projectedLowPointCents <= reserveCents || (safeToSpendCents ?: Long.MAX_VALUE) <= 0L)
+
+    val borderline: Boolean get() = (safeToSpendCents ?: -1L) >= 0L &&
+        (samplingCaution || projectedLowPointCents <= reserveCents || safeToSpendCents == 0L)
+}
 
 data class CashFlowWindow(
     val startDate: LocalDate,
@@ -187,6 +197,7 @@ object ForecastEngine {
             BalanceForecastRow(
                 date = event.date,
                 balanceCents = runningBalance,
+                eventName = event.description,
             )
         }
     }
