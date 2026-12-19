@@ -1,6 +1,10 @@
 package com.montecarlo.ledger.billing
 
+import android.app.Activity
 import android.content.Context
+import com.android.billingclient.api.BillingFlowParams
+import com.android.billingclient.api.ProductDetails
+import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -11,7 +15,10 @@ import com.android.billingclient.api.QueryPurchasesParams
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-// Debug only, never wired on startup. No launchBillingFlow or live purchase.
+// Debug only. Play has no API switch that guarantees a test payment.
+// Keep real SDK dispatch disabled even in debug until license testing is authorized.
+private const val LICENSE_TEST_TRACK_AUTHORIZED = false
+
 internal class PlayClient(
     context: Context,
     private val receive: (List<StorePurchase>) -> Unit,
@@ -37,6 +44,56 @@ internal class PlayClient(
             else -> failure(Outcome.Unavailable)
         }
     }
+
+    internal class Quote(
+        val offer: PlayOffer,
+        val details: ProductDetails,
+        val offerToken: String,
+    )
+
+    fun quote(account: String, period: String, receiveQuote: (Quote?) -> Unit) {
+        val product = QueryProductDetailsParams.Product.newBuilder()
+            .setProductId("ledger_plus")
+            .setProductType(BillingClient.ProductType.SUBS)
+            .build()
+        val query = QueryProductDetailsParams.newBuilder().setProductList(listOf(product)).build()
+        client.queryProductDetailsAsync(query) { result, response ->
+            val details = response.productDetailsList.singleOrNull()
+            val basePlan = if (period == "P1M") "month" else "year"
+            val rate = details?.subscriptionOfferDetails?.singleOrNull {
+                it.basePlanId == basePlan && it.offerId == null
+            }
+            val price = rate?.pricingPhases?.pricingPhaseList?.singleOrNull()
+            if (result.responseCode != BillingClient.BillingResponseCode.OK ||
+                details == null || rate == null || price == null ||
+                price.recurrenceMode != ProductDetails.RecurrenceMode.INFINITE_RECURRING ||
+                price.billingPeriod != period || details.productId != "ledger_plus"
+            ) {
+                receiveQuote(null)
+            } else {
+                val offer = PlayOffer(account, period, price.priceCurrencyCode, price.priceAmountMicros, price.formattedPrice)
+                receiveQuote(if (offer.supported()) Quote(offer, details, rate.offerToken) else null)
+            }
+        }
+    }
+
+    suspend fun launch(activity: Activity, gate: PlayOfferGate, quote: Quote, consent: PlayOffer?): Launch =
+        gate.launch(quote.offer, consent) {
+            if (!LICENSE_TEST_TRACK_AUTHORIZED || !client.isReady || activity.isFinishing) {
+                Launch.Blocked
+            } else {
+                val product = BillingFlowParams.ProductDetailsParams.newBuilder()
+                    .setProductDetails(quote.details).setOfferToken(quote.offerToken).build()
+                val params = BillingFlowParams.newBuilder()
+                    .setObfuscatedAccountId(quote.offer.account)
+                    .setProductDetailsParamsList(listOf(product)).build()
+                when (client.launchBillingFlow(activity, params).responseCode) {
+                    BillingClient.BillingResponseCode.OK -> Launch.Started
+                    BillingClient.BillingResponseCode.USER_CANCELED -> Launch.Canceled
+                    else -> Launch.Failed
+                }
+            }
+        }
 
     fun restore() {
         if (client.isReady) return query()

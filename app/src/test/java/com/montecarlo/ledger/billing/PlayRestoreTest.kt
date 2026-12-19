@@ -38,6 +38,28 @@ class PlayRestoreTest {
         assertEquals(1, recorded.size)
     }
 
+    @Test fun consentAndExistingWebPlanGuardAgainstDoubleSale() = runBlocking {
+        val offer = PlayOffer("opaque_fixture_id", "P1Y", "USD", 39_990_000, "US$39.99")
+        var plan: Boolean? = true
+        val server = object : SubscriptionService {
+            override suspend fun hasSubscription(subject: String) = plan
+            override suspend fun verifyAndRecord(subject: String, purchaseToken: String) = false
+        }
+        val gate = PlayOfferGate(PlayRestore(server, { false }, true))
+        var attempts = 0
+        val start = { attempts++; Launch.Started }
+        assertEquals(Launch.Blocked, gate.launch(offer, offer, start))
+        plan = false
+        assertEquals(Launch.Blocked, gate.launch(offer, null, start))
+        assertEquals(Launch.Blocked, gate.launch(offer, offer.copy(period = "P1M"), start))
+        assertEquals(Launch.Canceled, gate.launch(offer, offer) { Launch.Canceled })
+        assertEquals(Launch.Started, gate.launch(offer, offer, start))
+        assertEquals(Launch.Blocked, gate.launch(offer, offer, start))
+        assertEquals(1, attempts)
+        gate.finished()
+        assertEquals(Launch.Failed, gate.launch(offer, offer) { Launch.Failed })
+    }
+
     @Test fun downgradePreservesRecords() {
         for (key in listOf("export", "recovery", "readSaved", "purchase")) {
             assertTrue(Tiers.allows(key, false))
