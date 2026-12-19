@@ -96,7 +96,9 @@ internal fun deriveWidgetForecast(
     rules: List<TransactionRuleEntity>,
     debts: List<DebtEntity> = emptyList(),
     futureCashTransactions: List<TransactionEntity> = emptyList(),
+    reserveCents: Long? = 0L,
 ): WidgetForecast {
+    if (reserveCents == null || reserveCents < 0L) return unavailableWidgetForecast()
     val paymentCategories = payments
         .mapNotNull { payment ->
             TimelineService.resolveCategory(payment.name, rules)?.let { payment.id to it }
@@ -119,9 +121,13 @@ internal fun deriveWidgetForecast(
     val explicitEvents = (eventResult as? ContractCalculationResult.Success)?.value
         ?: return unavailableWidgetForecast()
     val events = TimelineService.generateTimeline(incomes, payments, today, 90, occurrences, rules) + explicitEvents
-    val calibration = MonteCarloCalibrator.calibrate(transactions = txns, today = today)
+    val calibration = MonteCarloCalibrator.calibrate(
+        transactions = txns,
+        today = today,
+        recurringPatterns = com.montecarlo.ledger.processing.RecurringDetector.detect(txns).map { it.pattern }.toSet(),
+    )
 
-    if (!contractForecastEnabled) {
+    if (!contractForecastEnabled && reserveCents == 0L) {
         val summary = ForecastEngine.calculateForecastSummary(forecastSeedCents, events, today)
         val safeToSpend = summary.safeToSpendCents ?: summary.projectedLowPointCents
         val probability = MonteCarloEngine(calibration.toWidgetParams())
@@ -152,6 +158,7 @@ internal fun deriveWidgetForecast(
                 simulation = ContractScenarioBridge.simulationParams(
                     calibration,
                     runs = CanonicalSimulationConfig.RUNS,
+                    reserveCents = reserveCents,
                 ),
                 paymentCategories = paymentCategories,
                 debts = debts,
@@ -177,7 +184,11 @@ internal fun deriveWidgetForecast(
             WidgetForecast(
                 safeToSpendCents = safeToSpend,
                 probabilityNegativePct = probability,
-                riskLabel = riskLabel(safeToSpend, probability),
+                riskLabel = when {
+                    summary.reserveAtRisk -> "Reserve at risk"
+                    summary.borderline -> "Too close to call"
+                    else -> riskLabel(safeToSpend, probability)
+                },
                 status = CanonicalForecastStatus.Live,
                 available = true,
                 calibrated = calibration.isCalibrated,

@@ -102,10 +102,12 @@ internal fun BalanceCard(
                         if (!actionCenterVisible) {
                             if (!reconciled) {
                                 append("Safe to spend is provisional until you confirm bank balance.")
+                            } else if (uiState.spendingWarning != null) {
+                                append(uiState.spendingWarning)
                             } else if (uiState.safeToSpendCents < 0) {
                                 append("Balance could dip short over the forecast window.")
                             } else {
-                                append("Safe to spend ${centsToDollarInputString(uiState.safeToSpendCents)}.")
+                                append("Spending estimate ${centsToDollarInputString(uiState.safeToSpendCents)}.")
                             }
                         }
                     } else if (showForecastCards) {
@@ -254,6 +256,9 @@ internal fun BalanceCard(
                             color = GlassTokens.TextSecondary,
                         )
                     }
+                    uiState.spendingWarning != null -> {
+                        Text(uiState.spendingWarning, style = MaterialTheme.typography.bodyMedium, color = GlassTokens.ErrorRed)
+                    }
                     uiState.safeToSpendCents < 0 -> {
                         val trouble = uiState.firstNegativeDateLabel?.let { " around $it" }.orEmpty()
                         Text(
@@ -265,7 +270,7 @@ internal fun BalanceCard(
                     }
                     else -> {
                         Text(
-                            "Safe to spend: ${centsToDisplay(uiState.safeToSpendCents)}",
+                            "Spending estimate ${centsToDisplay(uiState.safeToSpendCents)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = GlassTokens.PositiveGreen,
                         )

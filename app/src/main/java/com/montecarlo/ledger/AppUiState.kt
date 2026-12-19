@@ -28,6 +28,8 @@ data class AppUiState(
      * CashFlowWindow.safeToSpendCents, which is per-window pacing.
      */
     val safeToSpendCents: Long = 0L,
+    val planningReserveCents: Long? = 0L,
+    val spendingWarning: String? = null,
     val incomeContributionCents: Long = 0L,
     val upcomingBills: List<String> = emptyList(),
     val nextPaydayLabel: String = "",

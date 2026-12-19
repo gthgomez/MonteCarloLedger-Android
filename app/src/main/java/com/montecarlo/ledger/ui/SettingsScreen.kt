@@ -30,6 +30,7 @@ import com.montecarlo.ledger.DashboardWidget
 import com.montecarlo.ledger.MainViewModel
 import com.montecarlo.ledger.util.DollarParseResult
 import com.montecarlo.ledger.util.centsToDisplay
+import com.montecarlo.ledger.util.centsToDollarInputString
 import com.montecarlo.ledger.util.parseDollars
 import com.workspace.design.ConfirmDeleteDialog
 import dev.chrisbanes.haze.HazeState
@@ -165,6 +166,49 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                val target = uiState.planningReserveCents
+                var draft by remember(target) { mutableStateOf(target?.let { centsToDollarInputString(it) }.orEmpty()) }
+                var saving by remember { mutableStateOf(false) }
+                var error by remember { mutableStateOf<String?>(null) }
+                val cents = (parseDollars(draft) as? DollarParseResult.Valid)?.cents?.takeIf { it >= 0L }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Protect a cash reserve", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Keep this much above zero after bills. Your balance stays unchanged. " +
+                            "A positive reserve uses the 90-day simulation. Set it on each device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it; error = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Reserve in dollars") },
+                        singleLine = true,
+                        enabled = !saving,
+                        isError = cents == null,
+                        supportingText = {
+                            Text(error ?: when {
+                                target == null -> "Saved reserve unavailable. Enter a new amount."
+                                cents == null -> "Enter zero or a positive dollar amount."
+                                else -> "Saved reserve ${centsToDisplay(target)}"
+                            })
+                        },
+                    )
+                    Button(
+                        enabled = !saving && cents != null && cents != target,
+                        onClick = {
+                            if (cents != null) {
+                                saving = true
+                                viewModel.setPlanningReserve(cents) { result ->
+                                    saving = false
+                                    if (result.isFailure) error = "Reserve not saved. Try again."
+                                }
+                            }
+                        },
+                    ) { Text(if (saving) "Saving…" else "Save reserve") }
+                }
+            }
             item {
                 Text(
                     "Data Management",

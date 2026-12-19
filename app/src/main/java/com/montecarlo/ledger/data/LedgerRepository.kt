@@ -158,13 +158,19 @@ class LedgerRepository(private val db: AppDatabase) {
     suspend fun importTransactions(transactions: List<TransactionEntity>) {
         if (transactions.isEmpty()) return
         transactions.forEach { DomainRules.validateTransactionSign(it.amount_cents, it.type) }
+        // A retry must see the first commit. Read the multiset inside the same Room
+        // transaction as the inserts and balance side effects, including manual edits.
+        db.withTransaction { importValidatedTransactions(transactions) }
+    }
+
+    private suspend fun importValidatedTransactions(transactions: List<TransactionEntity>) {
         // Multiset dedupe: skip only as many copies per key as the ledger already
         // holds. Identical same-day charges are real distinct transactions, so they
         // must import, while re-importing the same statement stays a no-op.
         val existingKeyCounts = db.transactionDao().getAll().first()
             .groupingBy { transactionKey(it) }
             .eachCount()
-        val skippedPerKey = mutableMapOf<String, Int>()
+        val skippedPerKey = mutableMapOf<List<String>, Int>()
         val normalizedTransactions = transactions.map {
             applyTransactionRules(it).withReviewState(source = SOURCE_CSV_IMPORT)
         }
@@ -180,18 +186,16 @@ class LedgerRepository(private val db: AppDatabase) {
             }
         }
         if (uniqueTransactions.isEmpty()) return
-        db.withTransaction {
-            uniqueTransactions.forEach { entity ->
-                db.transactionDao().insert(entity)
-            }
-            // Keep reconciled bank balance in lockstep with imported ledger rows.
-            if (isBalanceReconciled()) {
-                val importDelta = uniqueTransactions.sumOf { it.amount_cents }
-                if (importDelta != 0L) {
-                    writeBankBalanceCents(getBankBalanceCents() + importDelta)
-                }
+        var cashDelta = 0L
+        uniqueTransactions.forEach { entity ->
+            db.transactionDao().insert(entity)
+            if (entity.account_id == null) {
+                cashDelta = ContractMoney.checkedAdd(cashDelta, entity.amount_cents)
+            } else {
+                applyTransactionSideEffects(entity.amount_cents, entity.account_id)
             }
         }
+        if (cashDelta != 0L) applyTransactionToBankBalanceIfReconciled(cashDelta)
         if (uniqueTransactions.any { it.type == "expense" }) {
             markOnboardingMilestone(OnboardingMilestone.FIRST_EXPENSE)
         }
@@ -221,7 +225,7 @@ class LedgerRepository(private val db: AppDatabase) {
 
             val transactionId = db.transactionDao().insert(normalized)
             markOccurrencePaid(linkedOccurrenceId, transactionId.toInt())
-            applyTransactionToBankBalanceIfReconciled(normalized.amount_cents)
+            applyTransactionSideEffects(normalized.amount_cents, normalized.account_id)
             if (normalized.type == "expense") {
                 markOnboardingMilestone(OnboardingMilestone.FIRST_EXPENSE)
             }
@@ -238,6 +242,8 @@ class LedgerRepository(private val db: AppDatabase) {
                 return@withTransaction existingTransactionId.toLong()
             }
 
+            require(occurrence.is_paid == 0) { "This bill occurrence was skipped." }
+            require(occurrence.amount_cents > 0L) { "Bill amount must be positive." }
             val paymentName = db.paymentDao().getById(occurrence.payment_id)?.name ?: "Bill"
             val normalized = applyTransactionRules(
                 TransactionEntity(
@@ -253,9 +259,7 @@ class LedgerRepository(private val db: AppDatabase) {
 
             val transactionId = db.transactionDao().insert(normalized)
             markOccurrencePaid(id, transactionId.toInt())
-            if (isBalanceReconciled()) {
-                writeBankBalanceCents(getBankBalanceCents() - occurrence.amount_cents)
-            }
+            applyTransactionToBankBalanceIfReconciled(normalized.amount_cents)
             markOnboardingMilestone(OnboardingMilestone.FIRST_EXPENSE)
             transactionId
         }
@@ -432,6 +436,7 @@ class LedgerRepository(private val db: AppDatabase) {
     data class BalanceState(
         val bankBalanceCents: Long,
         val isReconciled: Boolean,
+        val reserveCents: Long? = 0L,
     )
 
     sealed class AppLockVerifyResult {
@@ -450,7 +455,13 @@ class LedgerRepository(private val db: AppDatabase) {
         BalanceState(
             bankBalanceCents = bankBalance,
             isReconciled = reconciled,
+            reserveCents = planningReserve(byKey[PLANNING_RESERVE]?.value),
         )
+    }
+
+    suspend fun setPlanningReserve(cents: Long) = exclusiveLedgerWrite {
+        require(cents >= 0L)
+        db.settingsDao().setValue(SettingsEntity(PLANNING_RESERVE, cents.toString()))
     }
 
     // Settings / Balance
@@ -571,9 +582,8 @@ class LedgerRepository(private val db: AppDatabase) {
         )
     }
 
-    suspend fun syncBillOccurrences() {
+    suspend fun syncBillOccurrences(today: LocalDate = LocalDate.now()) {
         db.withTransaction {
-            val today = LocalDate.now()
             // 30-day lookback: catches past-due unpaid bills (matches original timeline_service.py behaviour)
             val lookback = today.minusDays(30)
             val horizon = today.plusDays(90)
@@ -582,9 +592,7 @@ class LedgerRepository(private val db: AppDatabase) {
                 var cursor = PaymentSchedule.firstDueInOrBeforeWindow(
                     payment.frequency, payment.day_of_month, payment.next_date, today,
                 ) ?: throw IllegalArgumentException("Invalid payment schedule.")
-                val ruleOnly = payment.next_date.isEmpty()
                 val freq = RecurrenceMath.normalizeFrequency(payment.frequency)
-                val isOneTime = freq == "onetime"
                 val usesDatedRecurrence = PaymentSchedule.usesPortableDatedRecurrence(payment.frequency)
                 val refreshStart = if (usesDatedRecurrence) today else lookback
                 if (usesDatedRecurrence) {
@@ -601,15 +609,10 @@ class LedgerRepository(private val db: AppDatabase) {
                 val dayOfMonth = payment.day_of_month
                     ?: LedgerDate.parseIsoOrNull(payment.next_date)?.dayOfMonth
                     ?: cursor.dayOfMonth
-                db.billOccurrenceDao().deleteUnpaidForPaymentBetween(payment.id, refreshStart, horizon)
-                // Keep the old lookback for legacy schedules, preserving saved past slots for dated rules.
-                if (!isOneTime && !ruleOnly && !usesDatedRecurrence) {
-                    while (cursor.isAfter(lookback)) {
-                        val prev = RecurrenceMath.previousDate(cursor, payment.frequency, dayOfMonth, payment.interval_days) ?: break
-                        if (prev.isBefore(lookback)) break
-                        cursor = prev
-                    }
-                }
+                // Refresh future generated rows. Never walk backward from a new bill's
+                // first due date, which invented a prior unpaid month. Preserve saved past
+                // obligations and keep the legacy lookback only for schedules already active.
+                db.billOccurrenceDao().deleteUnpaidForPaymentBetween(payment.id, today, horizon)
                 while (!cursor.isAfter(horizon)) {
                     if (!cursor.isBefore(refreshStart)) {
                         val already = db.billOccurrenceDao().countForPaymentOnScheduleDate(payment.id, cursor.toString())
@@ -681,9 +684,7 @@ class LedgerRepository(private val db: AppDatabase) {
                     type = "income"
                 )
             )
-            if (isBalanceReconciled()) {
-                writeBankBalanceCents(getBankBalanceCents() + actualAmountCents)
-            }
+            applyTransactionToBankBalanceIfReconciled(actualAmountCents)
 
             val isOneTime = RecurrenceMath.normalizeFrequency(current.frequency) == "onetime"
             if (isOneTime) {
@@ -1029,14 +1030,15 @@ class LedgerRepository(private val db: AppDatabase) {
         ).joinToString("|")
     }
 
-    private fun transactionKey(transaction: TransactionEntity): String {
+    private fun transactionKey(transaction: TransactionEntity): List<String> {
         return listOf(
             transaction.date.trim(),
             transaction.description.trim().lowercase(Locale.ROOT),
             transaction.amount_cents.toString(),
             transaction.type.trim().lowercase(Locale.ROOT),
             transaction.category.trim().lowercase(Locale.ROOT),
-        ).joinToString("|")
+            transaction.account_id?.toString().orEmpty(),
+        )
     }
 
     fun getTransactionRulesFlow(): Flow<List<TransactionRuleEntity>> = db.transactionRuleDao().getAll()
@@ -1183,7 +1185,7 @@ class LedgerRepository(private val db: AppDatabase) {
 
     private suspend fun applyTransactionToBankBalanceIfReconciled(deltaCents: Long) {
         if (isBalanceReconciled()) {
-            writeBankBalanceCents(getBankBalanceCents() + deltaCents)
+            writeBankBalanceCents(ContractMoney.checkedAdd(getBankBalanceCents(), deltaCents))
         }
     }
 
@@ -1198,7 +1200,7 @@ class LedgerRepository(private val db: AppDatabase) {
     private suspend fun applyTransactionSideEffects(amountCents: Long, accountId: Long?) {
         val cardDebt = linkedCardDebt(accountId)
         if (cardDebt != null) {
-            val newBalance = cardDebt.balanceCents - amountCents
+            val newBalance = ContractMoney.checkedSubtract(cardDebt.balanceCents, amountCents)
             if (newBalance < 0L) {
                 throw IllegalArgumentException(
                     "This transaction would reduce the linked credit balance below \$0. " +
@@ -1214,7 +1216,7 @@ class LedgerRepository(private val db: AppDatabase) {
 
     /** Inverse of [applyTransactionSideEffects] for edits and deletes. */
     private suspend fun revertTransactionSideEffects(amountCents: Long, accountId: Long?) {
-        applyTransactionSideEffects(-amountCents, accountId)
+        applyTransactionSideEffects(ContractMoney.checkedSubtract(0L, amountCents), accountId)
     }
 
     private suspend fun isCreditAccount(accountId: Long?): Boolean {
@@ -1398,7 +1400,9 @@ class LedgerRepository(private val db: AppDatabase) {
                     VaultDestructivePullGuard.currentCoreFingerprint(this@LedgerRepository),
                 )
             }
-            val lockSettings = db.settingsDao().getAll().first().filter { isAppLockSettingKey(it.key) }
+            val deviceSettings = db.settingsDao().getAll().first().filter {
+                isAppLockSettingKey(it.key) || it.key == PLANNING_RESERVE
+            }
             db.transactionRuleDao().deleteAll()
             db.assetDao().deleteAllAssets()
             db.goalDao().deleteAllGoals()
@@ -1440,7 +1444,7 @@ class LedgerRepository(private val db: AppDatabase) {
             }
 
             db.settingsDao().deleteAllSettings()
-            lockSettings.forEach { db.settingsDao().setValue(it) }
+            deviceSettings.forEach { db.settingsDao().setValue(it) }
             db.settingsDao().setValue(SettingsEntity(KEY_CURRENT_BALANCE, declaredBalance.toString()))
             db.settingsDao().setValue(SettingsEntity(CanonicalIdMapping.SETTINGS_KEY, canonicalIds.toJson()))
             ensureDefaultAccountSeeded()

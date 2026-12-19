@@ -242,6 +242,10 @@ class MainViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setPlanningReserve(cents: Long, onResult: (Result<Unit>) -> Unit) {
+        launchPersistence(onResult) { repo.setPlanningReserve(cents) }
+    }
+
     fun setBankBalance(amountCents: Long, onResult: (Result<Unit>) -> Unit = {}) {
         launchPersistence(onResult) {
             repo.setBankBalance(amountCents)

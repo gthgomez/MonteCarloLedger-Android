@@ -92,6 +92,10 @@ class DashboardDeriver {
         contractForecastEnabled: Boolean = true,
     ): DashboardDerivation {
         val pack = reporting
+        // Only the canonical engine models a reserve. Never reuse a stale result for another target.
+        val reserve = pack.balanceState.reserveCents
+        val useContract = contractForecastEnabled || reserve != 0L
+        if (lastKnownCanonical?.value?.forecastSummary?.reserveCents != reserve) lastKnownCanonical = null
         val since30d = today.minusDays(30)
         val recentTransactions = pack.txns.recentTransactionsSince(since30d)
         val categorySpend = recentTransactions
@@ -183,7 +187,7 @@ class DashboardDeriver {
         // WS6: the canonical bridge inputs are built inside [adoptContract] and handed back, so a
         // "what if" comparison is always measured against the exact scenario this dashboard ran.
         val contractRun: Pair<ContractScenarioBridge.Inputs?, ContractCalculationResult<CanonicalAdoption>>? =
-            if (contractForecastEnabled && timingFailure == null) {
+            if (useContract && timingFailure == null) {
                 withContext(Dispatchers.Default) {
                     adoptContract(pack, forecastOpeningCents, today, calibration)
                 }
@@ -207,7 +211,7 @@ class DashboardDeriver {
         val canonicalFailure = contractOutcome as? ContractCalculationResult.Failure
         val canonicalStatus = when {
             timingFailure != null || debtEventFailure != null -> CanonicalForecastStatus.Failed
-            !contractForecastEnabled -> CanonicalForecastStatus.Native
+            !useContract -> CanonicalForecastStatus.Native
             contractOutcome is ContractCalculationResult.Success -> CanonicalForecastStatus.Live
             lastKnownCanonical != null -> CanonicalForecastStatus.Stale
             else -> CanonicalForecastStatus.Failed
@@ -240,7 +244,9 @@ class DashboardDeriver {
                 // safe-to-spend so it cannot contradict the value shown beside it.
                 val canonicalSafeToSpend =
                     forecastSummary.safeToSpendCents ?: forecastSummary.projectedLowPointCents
-                dailyBudgetCents = if (canonicalSafeToSpend > 0L) {
+                dailyBudgetCents = if (canonicalSafeToSpend > 0L && canonicalStatus == CanonicalForecastStatus.Live &&
+                    !forecastSummary.borderline && !forecastSummary.reserveAtRisk
+                ) {
                     canonicalSafeToSpend / daysUntilPayday
                 } else {
                     0L
@@ -277,6 +283,14 @@ class DashboardDeriver {
         // genuine quantile-based safe-to-spend. The native path falls back to its deterministic
         // low point, which the UI already labels "lowest balance over next 90 days".
         val safeToSpend = forecastSummary.safeToSpendCents ?: forecastSummary.projectedLowPointCents
+        val spendingWarning = when {
+            canonicalStatus == CanonicalForecastStatus.Failed -> "Forecast unavailable"
+            canonicalStatus == CanonicalForecastStatus.Stale -> "Old forecast. Check your plan again."
+            forecastSummary.reserveAtRisk -> "At or below the ${centsToDisplay(forecastSummary.reserveCents)} reserve"
+            forecastSummary.borderline -> "Too close to call. A new sample may leave no cushion."
+            else -> null
+        }
+        val pacingAmount = if (spendingWarning == null) safeToSpend else safeToSpend.coerceAtMost(0L)
         val scheduledBillBurdenCents = events.filter { it.type == "bill" }.sumOf { it.amount_cents }
 
         val nextPaydayLabel = nextPaycheck?.let { "Next: ${it.date.formatDateDisplay()} (${daysUntilPayday}d)" } ?: "No upcoming income"
@@ -298,7 +312,7 @@ class DashboardDeriver {
 
         val dailyVelocityCents = kotlin.math.abs(flowSummary.outflowCents) / 30
         val runwayDays = BudgetPacingEngine.clampedRunwayDays(
-            safeToSpendCents = safeToSpend,
+            safeToSpendCents = pacingAmount,
             dailyVelocityCents = dailyVelocityCents,
         )
         val reviewItems = buildTransactionReviewItems(
@@ -310,7 +324,7 @@ class DashboardDeriver {
             forecastSeedCents = forecastOpeningCents,
             scheduledBillBurdenCents = scheduledBillBurdenCents,
             goals = pack.goals,
-            safeToSpendCents = safeToSpend,
+            safeToSpendCents = pacingAmount,
             reconciled = reconciled,
         )
         val overdraftRecommendations = OverdraftActionEngine.analyze(
@@ -321,6 +335,8 @@ class DashboardDeriver {
             assets = pack.assets,
         )
         val actionCenter = buildActionCenter(
+            spendingWarning = spendingWarning,
+            reserveCents = forecastSummary.reserveCents,
             safeToSpendCents = safeToSpend,
             reviewCount = reviewItems.size + if (mismatch) 1 else 0,
             nextBillLabel = upcomingBills.firstOrNull() ?: "No upcoming bills",
@@ -375,7 +391,7 @@ class DashboardDeriver {
         }
 
         val pacingResult = BudgetPacingEngine.calculatePacing(
-            safeToSpendCents = safeToSpend,
+            safeToSpendCents = pacingAmount,
             daysToPayday = daysUntilPayday,
             transactions = pack.txns,
             today = today,
@@ -387,6 +403,8 @@ class DashboardDeriver {
         // genuinely no dated events and when the calculation failed.
         val forecastAvailable = canonicalStatus != CanonicalForecastStatus.Failed
         val uiState = AppUiState(
+            planningReserveCents = reserve,
+            spendingWarning = spendingWarning,
             isLoading = false,
             bankBalanceCents = bankBalanceCents,
             ledgerBalanceCents = ledgerBalanceCents,
@@ -487,7 +505,10 @@ class DashboardDeriver {
             incomes = pack.incomes,
             payments = pack.payments,
             billOccurrences = pack.billOccurrences,
-            simulation = ContractScenarioBridge.simulationParams(calibration),
+            simulation = ContractScenarioBridge.simulationParams(
+                calibration,
+                reserveCents = requireNotNull(pack.balanceState.reserveCents) { "Review your reserve in Settings." },
+            ),
             paymentCategories = paymentCategories,
             debts = pack.debts,
             transactions = pack.txns.filter {
@@ -774,6 +795,8 @@ class DashboardDeriver {
     }
 
     private fun buildActionCenter(
+        spendingWarning: String?,
+        reserveCents: Long,
         safeToSpendCents: Long,
         reviewCount: Int,
         nextBillLabel: String,
@@ -793,6 +816,7 @@ class DashboardDeriver {
         val forecastAvailable = canonicalForecastStatus != CanonicalForecastStatus.Failed
         val riskLabel = when {
             !forecastAvailable -> "Unavailable"
+            spendingWarning != null -> "Review forecast"
             !hasIncome || !hasBills -> "Add income and bills"
             !reconciled -> "Confirm bank balance"
             safeToSpendCents < 0 -> "Shortfall projected"
@@ -805,7 +829,7 @@ class DashboardDeriver {
             !hasBills -> DashboardPrimaryAction.AddBill
             !reconciled -> DashboardPrimaryAction.ConfirmBalance
             reviewCount > 0 -> DashboardPrimaryAction.ReviewTransactions
-            safeToSpendCents < 0 -> DashboardPrimaryAction.OpenForecast
+            safeToSpendCents < 0 || spendingWarning != null -> DashboardPrimaryAction.OpenForecast
             else -> DashboardPrimaryAction.RecordSpending
         }
         val label = when (action) {
@@ -818,9 +842,11 @@ class DashboardDeriver {
         }
         val caption = when {
             !forecastAvailable -> "Forecast unavailable"
+            spendingWarning != null -> spendingWarning
             !reconciled -> "Provisional until balance confirmed"
-            safeToSpendCents < 0 -> "Lowest balance over next 90 days"
-            else -> "Safe to spend"
+            canonicalForecastStatus == CanonicalForecastStatus.Native -> "Scheduled low over 90 days"
+            safeToSpendCents < 0 -> "Estimated shortfall over 90 days"
+            else -> "90-day estimate after a ${centsToDisplay(reserveCents)} reserve"
         }
         return ActionCenterState(
             safeToSpendCents = safeToSpendCents,

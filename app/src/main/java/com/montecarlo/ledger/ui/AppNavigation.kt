@@ -489,15 +489,17 @@ fun MonitoringModeIntroScreen(
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            FriendlyTechnicalLabel("Okay to spend today", "forecast-safe amount")
+                            FriendlyTechnicalLabel("Estimated cushion", "90-day forecast")
                             Text(
-                                if (uiState.safeToSpendCents < 0) {
+                                if (uiState.spendingWarning != null) {
+                                    uiState.spendingWarning
+                                } else if (uiState.safeToSpendCents < 0) {
                                     "Overdraft projected"
                                 } else {
                                     "${centsToDisplay(uiState.safeToSpendCents)}"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (uiState.safeToSpendCents < 0) GlassTokens.ErrorRed else GlassTokens.PositiveGreen
+                                color = if (uiState.spendingWarning != null || uiState.safeToSpendCents < 0) GlassTokens.ErrorRed else GlassTokens.PositiveGreen
                             )
                         }
                     }

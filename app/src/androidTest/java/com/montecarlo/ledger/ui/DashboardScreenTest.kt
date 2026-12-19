@@ -98,7 +98,7 @@ class DashboardScreenTest {
         composeRule.onNodeWithText("The total of recorded transactions, including future-dated entries.").assertIsDisplayed()
         composeRule.onNodeWithText("A current forecast starts from confirmed bank cash or cash recorded through today. Future transactions enter on their recorded dates.").assertIsDisplayed()
         composeRule.onAllNodesWithText("Scheduled bills and debt payments: \$25.00").assertCountEquals(1)
-        composeRule.onAllNodesWithText("Safe to spend: \$90.00").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Spending estimate \$90.00").assertCountEquals(1)
     }
 
     @Test
@@ -163,8 +163,8 @@ class DashboardScreenTest {
             hasText("Starting point") and hasAnyAncestor(hasTestTag(DashboardTestTags.BALANCE_CARD))
         ).assertCountEquals(1)
 
-        dashboardScroller.performScrollToNode(hasText("Provisional safe-to-spend"))
-        composeRule.onAllNodesWithText("Provisional safe-to-spend").assertCountEquals(1)
+        dashboardScroller.performScrollToNode(hasText("Provisional estimate"))
+        composeRule.onAllNodesWithText("Provisional estimate").assertCountEquals(1)
         composeRule.onAllNodesWithText("\$75.00").assertCountEquals(1)
     }
 
@@ -191,11 +191,13 @@ class DashboardScreenTest {
 
         composeRule.onNodeWithText("Forecast unavailable.").assertIsDisplayed()
         composeRule.onAllNodesWithText("Safe to spend: \$0.00").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Spending estimate \$0.00").assertCountEquals(0)
         composeRule.onAllNodesWithText("Financial Runway").assertCountEquals(0)
         composeRule.onNode(
             hasTestTag(DashboardTestTags.BALANCE_CARD) and SemanticsMatcher("withheld forecast announcement") {
                 val description = it.config[SemanticsProperties.StateDescription]
-                description.contains("Forecast unavailable.") && !description.contains("Safe to spend")
+                description.contains("Forecast unavailable.") && !description.contains("Safe to spend") &&
+                    !description.contains("Spending estimate")
             }
         ).assertIsDisplayed()
     }
@@ -422,7 +424,7 @@ class DashboardScreenTest {
             hasText("Starting point") and hasAnyAncestor(hasTestTag(DashboardTestTags.MONITORING_MODE_CARD))
         ).assertCountEquals(1)
         composeRule.onNode(
-            hasText("Safe to spend") and hasAnyAncestor(hasTestTag(DashboardTestTags.MONITORING_MODE_CARD))
+            hasText("Estimated cushion") and hasAnyAncestor(hasTestTag(DashboardTestTags.MONITORING_MODE_CARD))
         ).assertIsDisplayed()
 
         dashboardScroller.performScrollToNode(hasTestTag(DashboardTestTags.BALANCE_CARD))
