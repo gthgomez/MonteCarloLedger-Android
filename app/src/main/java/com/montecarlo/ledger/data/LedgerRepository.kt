@@ -1036,7 +1036,7 @@ class LedgerRepository(private val db: AppDatabase) {
             transaction.description.trim().lowercase(Locale.ROOT),
             transaction.amount_cents.toString(),
             transaction.type.trim().lowercase(Locale.ROOT),
-            transaction.category.trim().lowercase(Locale.ROOT),
+            // Category is editable and may change when a local rule is learned.
             transaction.account_id?.toString().orEmpty(),
         )
     }

@@ -182,7 +182,6 @@ class DashboardDeriver {
         val calibration = MonteCarloCalibrator.calibrate(
             transactions = pack.txns,
             today = today,
-            recurringPatterns = recurringCandidates.map { it.pattern }.toSet(),
         )
         // WS6: the canonical bridge inputs are built inside [adoptContract] and handed back, so a
         // "what if" comparison is always measured against the exact scenario this dashboard ran.

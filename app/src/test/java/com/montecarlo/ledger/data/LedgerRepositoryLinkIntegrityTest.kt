@@ -789,6 +789,8 @@ class LedgerRepositoryLinkIntegrityTest {
         val statement = List(2) { expense(0) }
         List(3) { async(Dispatchers.IO) { repo.importTransactions(statement) } }.awaitAll()
         assertEquals(2, repo.allTransactions.first().size)
+        repo.importTransactions(statement.map { it.copy(category = "rent") })
+        assertEquals(2, repo.allTransactions.first().size)
         assertEquals(30_000L, repo.getBankBalanceCents())
     }
 }

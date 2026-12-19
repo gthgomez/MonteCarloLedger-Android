@@ -68,9 +68,7 @@ object MonteCarloCalibrator {
     fun calibrate(
         transactions: List<TransactionEntity>,
         today: LocalDate = LocalDate.now(),
-        recurringPatterns: Set<String> = RecurringDetector.detect(transactions)
-            .map { it.pattern.lowercase(Locale.ROOT) }
-            .toSet(),
+        recurringPatterns: Set<String>? = null,
     ): MonteCarloCalibration {
         if (transactions.isEmpty()) return MonteCarloCalibration.defaults()
 
@@ -101,10 +99,13 @@ object MonteCarloCalibrator {
         // MIN_CATEGORY_MONTHS distinct months) are excluded rather than guessed.
         val categoryVariation = categoryRanges(dated)
 
+        // Exclude future and incomplete months before classifying repeated expenses too.
+        val recurring = recurringPatterns ?: RecurringDetector.detect(dated.map { it.first })
+            .map { normalize(it.pattern) }.toSet()
         val irregularCents = dated
             .asSequence()
             .filter { it.first.type == "expense" && abs(it.first.amount_cents) > 0L }
-            .filter { normalize(it.first.description) !in recurringPatterns }
+            .filter { normalize(it.first.description) !in recurring }
             .map { abs(it.first.amount_cents) }
             .sorted()
             .toList()
@@ -120,16 +121,15 @@ object MonteCarloCalibrator {
             if (spikeThreshold > 0L && monthsCovered > 0) {
                 val spikedMonths = dated.asSequence()
                     .filter { it.first.type == "expense" && abs(it.first.amount_cents) >= spikeThreshold }
-                    .filter { normalize(it.first.description) !in recurringPatterns }
+                    .filter { normalize(it.first.description) !in recurring }
                     .map { it.second }
                     .toSet()
                 surpriseProbability = (spikedMonths.size.toDouble() / monthsCovered)
                     .coerceIn(0.02, 0.5)
             }
-            surpriseAmountMin = percentile(irregularCents, 0.5).toInt().coerceIn(500, 100_000)
-            surpriseAmountMax = percentile(irregularCents, 0.9).toInt()
+            surpriseAmountMin = percentile(irregularCents, 0.5).coerceIn(500L, 100_000L).toInt()
+            surpriseAmountMax = percentile(irregularCents, 0.9).coerceAtMost(500_000L).toInt()
                 .coerceAtLeast(surpriseAmountMin + 500)
-                .coerceAtMost(500_000)
         }
 
         return MonteCarloCalibration(
@@ -239,9 +239,7 @@ object MonteCarloInsights {
         transactions: List<TransactionEntity>,
         today: LocalDate,
         calibration: MonteCarloCalibration,
-        recurringPatterns: Set<String> = RecurringDetector.detect(transactions)
-            .map { Categories.normalize(it.pattern) }
-            .toSet(),
+        recurringPatterns: Set<String>? = null,
     ): List<ForecastInsight> {
         if (transactions.isEmpty()) return emptyList()
 
@@ -261,8 +259,11 @@ object MonteCarloInsights {
 
         val dated = transactions.mapNotNull { txn ->
             val date = LedgerDate.parseIsoOrNull(txn.date) ?: return@mapNotNull null
+            if (date >= today.withDayOfMonth(1)) return@mapNotNull null
             txn to YearMonth.from(date)
         }
+        val recurring = recurringPatterns ?: RecurringDetector.detect(dated.map { it.first })
+            .map { Categories.normalize(it.pattern) }.toSet()
         val expenseItems = dated.filter { it.first.type == "expense" && abs(it.first.amount_cents) > 0L }
         val totalExpense = expenseItems.sumOf { abs(it.first.amount_cents) }.toDouble()
 
@@ -296,14 +297,14 @@ object MonteCarloInsights {
 
             // Surprise cadence: how often irregular charges actually land.
             val irregular = expenseItems
-                .filter { Categories.normalize(it.first.description) !in recurringPatterns }
+                .filter { Categories.normalize(it.first.description) !in recurring }
                 .map { abs(it.first.amount_cents) }
                 .sorted()
             if (irregular.size >= 3 && calibration.surpriseProbability > 0.05) {
                 val spikeThreshold = percentileOf(irregular, 0.75)
                 if (spikeThreshold > 0L) {
                     val spikedMonths = expenseItems
-                        .filter { abs(it.first.amount_cents) >= spikeThreshold && Categories.normalize(it.first.description) !in recurringPatterns }
+                        .filter { abs(it.first.amount_cents) >= spikeThreshold && Categories.normalize(it.first.description) !in recurring }
                         .map { it.second }
                         .toSet()
                     val typical = percentileOf(irregular, 0.5)

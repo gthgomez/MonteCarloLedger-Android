@@ -124,7 +124,6 @@ internal fun deriveWidgetForecast(
     val calibration = MonteCarloCalibrator.calibrate(
         transactions = txns,
         today = today,
-        recurringPatterns = com.montecarlo.ledger.processing.RecurringDetector.detect(txns).map { it.pattern }.toSet(),
     )
 
     if (!contractForecastEnabled && reserveCents == 0L) {
