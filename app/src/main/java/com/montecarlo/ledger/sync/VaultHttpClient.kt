@@ -14,34 +14,36 @@ class VaultHttpClient(
     private val serverBaseUrl = requireSecureBaseUrl(serverBaseUrl)
     fun fetchMetadata(vaultId: String): VaultMetadata? {
         val url = URL("${serverBaseUrl.trimEnd('/')}/api/vault/${encode(vaultId)}/metadata")
-        val conn = open(url, "GET")
-        return when (conn.responseCode) {
-            404 -> null
-            200 -> {
-                val body = conn.readBody()
-                val json = JSONObject(body)
-                VaultMetadata(
-                    kdfSaltB64 = json.getString("kdf_salt_b64"),
-                    revision = json.getInt("revision"),
-                )
+        return open(url, "GET").request { conn ->
+            when (conn.responseCode) {
+                404 -> null
+                200 -> {
+                    val body = conn.readBody()
+                    val json = JSONObject(body)
+                    VaultMetadata(
+                        kdfSaltB64 = json.getString("kdf_salt_b64"),
+                        revision = json.getInt("revision"),
+                    )
+                }
+                else -> throw VaultSyncException("metadata HTTP ${conn.responseCode}")
             }
-            else -> throw VaultSyncException("metadata HTTP ${conn.responseCode}: ${conn.readErrorBody()}")
-        }.also { conn.disconnect() }
+        }
     }
 
     fun fetchVault(vaultId: String, authToken: String): VaultRecord {
         val url = URL("${serverBaseUrl.trimEnd('/')}/api/vault/${encode(vaultId)}")
-        val conn = open(url, "GET", authToken = authToken)
-        if (conn.responseCode == 401) throw VaultAuthException()
-        if (conn.responseCode != 200) {
-            throw VaultSyncException("read HTTP ${conn.responseCode}: ${conn.readErrorBody()}")
+        return open(url, "GET", authToken = authToken).request { conn ->
+            if (conn.responseCode == 401) throw VaultAuthException()
+            if (conn.responseCode != 200) {
+                throw VaultSyncException("read HTTP ${conn.responseCode}")
+            }
+            val json = JSONObject(conn.readBody())
+            VaultRecord(
+                revision = json.getInt("revision"),
+                ciphertextB64 = json.getString("ciphertext_b64"),
+                nonceB64 = json.getString("nonce_b64"),
+            )
         }
-        val json = JSONObject(conn.readBody())
-        return VaultRecord(
-            revision = json.getInt("revision"),
-            ciphertextB64 = json.getString("ciphertext_b64"),
-            nonceB64 = json.getString("nonce_b64"),
-        ).also { conn.disconnect() }
     }
 
     fun createVault(
@@ -52,19 +54,20 @@ class VaultHttpClient(
         nonceB64: String,
     ): Int {
         val url = URL("${serverBaseUrl.trimEnd('/')}/api/vault")
-        val conn = open(url, "POST")
-        val payload = JSONObject()
-            .put("vault_id", vaultId)
-            .put("auth_token", authToken)
-            .put("kdf_salt_b64", saltB64)
-            .put("ciphertext_b64", ciphertextB64)
-            .put("nonce_b64", nonceB64)
-        conn.writeJson(payload)
-        return when (conn.responseCode) {
-            201 -> JSONObject(conn.readBody()).getInt("revision")
-            409 -> throw VaultConflictException("VAULT_ALREADY_EXISTS")
-            else -> throw VaultSyncException("create HTTP ${conn.responseCode}: ${conn.readErrorBody()}")
-        }.also { conn.disconnect() }
+        return open(url, "POST").request { conn ->
+            val payload = JSONObject()
+                .put("vault_id", vaultId)
+                .put("auth_token", authToken)
+                .put("kdf_salt_b64", saltB64)
+                .put("ciphertext_b64", ciphertextB64)
+                .put("nonce_b64", nonceB64)
+            conn.writeJson(payload)
+            when (conn.responseCode) {
+                201 -> JSONObject(conn.readBody()).getInt("revision")
+                409 -> throw VaultConflictException("VAULT_ALREADY_EXISTS")
+                else -> throw VaultSyncException("create HTTP ${conn.responseCode}")
+            }
+        }
     }
 
     fun pushVault(
@@ -75,22 +78,31 @@ class VaultHttpClient(
         nonceB64: String,
     ): Int {
         val url = URL("${serverBaseUrl.trimEnd('/')}/api/vault/${encode(vaultId)}")
-        val conn = open(url, "PUT", authToken = authToken)
-        val payload = JSONObject()
-            .put("expected_revision", expectedRevision)
-            .put("ciphertext_b64", ciphertextB64)
-            .put("nonce_b64", nonceB64)
-        conn.writeJson(payload)
-        return when (conn.responseCode) {
-            200 -> JSONObject(conn.readBody()).getInt("revision")
-            409 -> throw VaultConflictException("REVISION_CONFLICT")
-            401 -> throw VaultAuthException()
-            else -> throw VaultSyncException("push HTTP ${conn.responseCode}: ${conn.readErrorBody()}")
-        }.also { conn.disconnect() }
+        return open(url, "PUT", authToken = authToken).request { conn ->
+            val payload = JSONObject()
+                .put("expected_revision", expectedRevision)
+                .put("ciphertext_b64", ciphertextB64)
+                .put("nonce_b64", nonceB64)
+            conn.writeJson(payload)
+            when (conn.responseCode) {
+                200 -> JSONObject(conn.readBody()).getInt("revision")
+                409 -> throw VaultConflictException("REVISION_CONFLICT")
+                401 -> throw VaultAuthException()
+                else -> throw VaultSyncException("push HTTP ${conn.responseCode}")
+            }
+        }
     }
+
+    private inline fun <T> HttpURLConnection.request(block: (HttpURLConnection) -> T): T =
+        try {
+            block(this)
+        } finally {
+            disconnect()
+        }
 
     private fun open(url: URL, method: String, authToken: String? = null): HttpURLConnection {
         val conn = (url.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = method
             connectTimeout = 30_000
             readTimeout = 60_000
@@ -114,8 +126,6 @@ class VaultHttpClient(
             ?.use(BufferedReader::readText)
             .orEmpty()
 
-    private fun HttpURLConnection.readErrorBody(): String = readBody().ifBlank { "empty body" }
-
     private fun encode(vaultId: String): String = URLEncoder.encode(vaultId, "UTF-8")
 
     companion object {
@@ -130,6 +140,9 @@ class VaultHttpClient(
             }
             if (url.userInfo != null) {
                 throw VaultSyncException("Vault server URL must not embed credentials.")
+            }
+            require(url.query == null && url.ref == null && host.isNotBlank()) {
+                "Vault server URL requires a host and no query or fragment."
             }
             return trimmed
         }
