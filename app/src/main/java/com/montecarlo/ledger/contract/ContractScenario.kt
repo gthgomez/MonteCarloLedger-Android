@@ -31,6 +31,8 @@ data class ContractEvent(
     val category: String? = null,
     /** In-memory what-if instruction only. Never accepted as a scenario JSON field. */
     internal val fixedAmount: Boolean = false,
+    /** In-memory only. Delay one paycheck without reassigning other events' draws. */
+    internal val originalDrawIndex: Int? = null,
 ) {
     /** Contract default: income sorts first (0), expense/adjustment after (1). */
     val effectiveSequence: Int get() = sequence ?: if (type == "income") 0 else 1

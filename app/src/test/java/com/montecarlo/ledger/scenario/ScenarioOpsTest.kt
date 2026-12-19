@@ -509,7 +509,7 @@ class ScenarioOpsTest {
     }
 
     @Test
-    fun sameDayChecksChooseByNameAndKeepTheMovedCheckBeforeLaterIncome() {
+    fun sameDayChecksChooseByAmountAndKeepTheMovedCheckBeforeLaterIncome() {
         val plan = inputs(deterministicParams).copy(
             incomes = listOf(
                 IncomeEntity(1, "Zulu", 20_000L, "Monthly", 2, "2026-01-02"),
@@ -520,8 +520,25 @@ class ScenarioOpsTest {
         )
         val shifted = ScenarioOps.applyPaycheckDelay(ContractScenarioBridge.build(plan), 3)
         val incomes = ContractEngine.inWindowBaseEvents(shifted).filter { it.type == "income" }
-        assertEquals(listOf("Zulu", "Echo", "Alpha"), incomes.map { it.name })
+        assertEquals(listOf("Echo", "Zulu", "Alpha"), incomes.map { it.name })
         assertEquals(listOf(2, 5, 5), incomes.map { it.date.dayOfMonth })
+    }
+
+    @Test
+    fun delayingIncomePreservesTheExpenseAndSurpriseDrawsEvenWhenPayLeavesWindow() {
+        val plan = baseline(calibratedStyleParams)
+        val baseline = requireNotNull(ContractRunner.run(plan).risk)
+        val shifted = requireNotNull(ContractRunner.run(ScenarioOps.applyPaycheckDelay(plan, 25)).risk)
+        assertEquals(baseline.endingBalanceP10Cents, shifted.endingBalanceP10Cents)
+        assertEquals(baseline.endingBalanceP50Cents, shifted.endingBalanceP50Cents)
+        assertEquals(baseline.endingBalanceP90Cents, shifted.endingBalanceP90Cents)
+
+        // Reference removes the cash effect of the first check but still uses an income draw.
+        val zero = plan.copy(recurrences = plan.recurrences.map {
+            if (it.type == "income") it.copy(expectedAmountCents = 0L) else it
+        })
+        val outside = ScenarioOps.applyPaycheckDelay(plan, plan.horizonDays)
+        assertEquals(ContractRunner.run(zero), ContractRunner.run(outside))
     }
 
     /** A zero-day delay is not a mutation at all: the same scenario runs twice. */

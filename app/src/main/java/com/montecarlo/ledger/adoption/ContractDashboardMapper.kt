@@ -53,6 +53,8 @@ object ContractDashboardMapper {
             endingBalanceCents = forecast.endingBalanceCents,
             firstNegativeDate = forecast.firstNegativeDate,
             safeToSpendCents = result.risk?.safeToSpendCents,
+            samplingCaution = result.risk?.samplingCaution == true,
+            reserveCents = result.risk?.reserveCents ?: 0L,
         )
     }
 

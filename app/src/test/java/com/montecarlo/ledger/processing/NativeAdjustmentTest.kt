@@ -55,7 +55,19 @@ class NativeAdjustmentTest {
             val delayedBill = rent.copy(date = tomorrow.plusDays(2))
             val baseline = engine.runSimulation(10_000L, listOf(delayedBill), today)
             val paired = engine.runSimulation(10_000L, listOf(credit, debit, delayedBill), today)
-            assertEquals(baseline, paired)
+            // The corrections cancel at close, but the debit comes first and dips to -$400.
+            assertEquals(-40_000L, paired.worst_10_balance_cents)
+            assertEquals(-40_000L, paired.median_balance_cents)
+            assertEquals(-40_000L, paired.best_90_balance_cents)
+            assertEquals(tomorrow.toString(), paired.most_common_first_negative_date)
+            assertEquals(baseline, paired.copy(
+                worst_10_balance_cents = baseline.worst_10_balance_cents,
+                median_balance_cents = baseline.median_balance_cents,
+                best_90_balance_cents = baseline.best_90_balance_cents,
+                most_common_first_negative_date = baseline.most_common_first_negative_date,
+                negative_window_start = baseline.negative_window_start,
+                negative_window_end = baseline.negative_window_end,
+            ))
         }
     }
 

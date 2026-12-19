@@ -17,7 +17,6 @@ import com.montecarlo.ledger.processing.MonteCarloCalibration
 import com.montecarlo.ledger.processing.RecurrenceMath
 import com.montecarlo.ledger.processing.PaymentSchedule
 import com.montecarlo.ledger.processing.ForecastEvent
-import com.montecarlo.ledger.processing.codePointOrder
 import com.montecarlo.ledger.sync.CanonicalVaultMapper
 import com.montecarlo.ledger.util.LedgerDate
 import java.time.LocalDate
@@ -47,13 +46,6 @@ import kotlin.math.roundToInt
  * individual suppressed occurrences are excluded by `(recurrence_id, date)`.
  */
 object ContractScenarioBridge {
-
-    // Debt minimums are ordinary expenses. Rank adjustments last among planned events,
-    // keeping the default sequence so simulated surprises still come after all planned events.
-    private val productEventOrder = compareBy<ContractEvent> { it.type == "adjustment" }
-        .thenBy(codePointOrder) { it.name.orEmpty() }
-        .thenBy { it.amountCents }
-        .thenBy(codePointOrder) { it.category.orEmpty() }
 
     data class Inputs(
         val startingBalanceCents: Long,

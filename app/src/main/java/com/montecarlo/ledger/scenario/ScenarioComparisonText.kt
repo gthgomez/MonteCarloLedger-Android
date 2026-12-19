@@ -39,6 +39,12 @@ object ScenarioComparisonText {
                 }
                 "$warning Estimated safe to spend after the purchase is $remaining."
             }
+            PurchaseOutlook.RESERVE_AT_RISK ->
+                "The schedule or simulation leaves no room above your ${centsToDisplay(after.reserveCents)} reserve. " +
+                    "The scheduled low is ${centsToDisplay(after.projectedLowPointCents)} on ${after.projectedLowPointDate}."
+            PurchaseOutlook.UNCERTAIN ->
+                "Too close to call. Another sample could erase the estimated room above " +
+                    "${centsToDisplay(after.reserveCents)}. Allow a larger cushion."
             PurchaseOutlook.NO_MARGIN ->
                 "This purchase leaves no cushion if costs rise or income arrives late."
             PurchaseOutlook.WITHIN_ESTIMATE ->

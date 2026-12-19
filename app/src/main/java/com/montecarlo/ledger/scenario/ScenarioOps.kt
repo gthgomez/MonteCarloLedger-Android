@@ -30,6 +30,8 @@ data class ScenarioHeadline(
     val probabilityNegativePpm: Long?,
     /** `forecast.first_negative_date`; null when the projection never goes negative. */
     val firstNegativeDate: LocalDate?,
+    val samplingCaution: Boolean = false,
+    val reserveCents: Long = 0L,
 )
 
 /**
@@ -179,7 +181,8 @@ object ScenarioOps {
         require(days >= 0) { "Enter a delay of zero or more days." }
         if (days == 0) return scenario
         val ledger = scenario.productEventOrder != null
-        val firstIncome = ContractEngine.inWindowBaseEvents(scenario).firstOrNull {
+        val original = ContractEngine.inWindowBaseEvents(scenario)
+        val firstIncome = original.firstOrNull {
             it.type == "income" && (!ledger || it.inputIndex >= scenario.events.size)
         } ?: return scenario
         val shiftedDate = firstIncome.date.plusDays(days.toLong())
@@ -196,6 +199,7 @@ object ScenarioOps {
                     sequence = if (ledger) -1 else null,
                     inputIndex = scenario.events.size,
                     category = firstIncome.category,
+                    originalDrawIndex = if (ledger) original.indexOf(firstIncome) else null,
                 ),
                 // The explicit event already carries the first occurrence's expected amount.
                 recurrences = scenario.recurrences.map {
@@ -218,6 +222,8 @@ object ScenarioOps {
 
     private fun headline(result: ContractResult) = ScenarioHeadline(
         safeToSpendCents = result.risk?.safeToSpendCents,
+        samplingCaution = result.risk?.let { it.safeToSpendCents > 0 && it.samplingCaution } == true,
+        reserveCents = result.risk?.reserveCents ?: 0L,
         projectedLowPointCents = result.forecast.minimumBalanceCents,
         projectedLowPointDate = result.forecast.minimumBalanceDate,
         probabilityNegativePpm = result.risk?.negativeBalanceProbabilityPpm,

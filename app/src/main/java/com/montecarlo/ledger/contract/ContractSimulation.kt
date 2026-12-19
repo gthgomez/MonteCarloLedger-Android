@@ -76,11 +76,29 @@ object ContractSimulation {
         val dailyPerRun: Array<LongArray>? =
             if (collectDaily && runs > 0) Array(runs) { LongArray(days + 1) } else null
 
+        // The moved check still takes its original draw even beyond the horizon. Only
+        // cash execution is chronological. This preserves all subsequent expense and surprise draws.
+        val moved = scenario.events.singleOrNull { it.originalDrawIndex != null }
+        val drawOrder = if (moved == null) baseEvents else baseEvents.toMutableList().apply {
+            remove(moved)
+            add(requireNotNull(moved.originalDrawIndex), moved)
+        }
+        val variable = (params.surpriseProbabilityPpm > 0 && days >= params.surpriseCheckIntervalDays) ||
+            baseEvents.any { event ->
+                when {
+                    event.fixedAmount || (versionThree && event.type == "adjustment") -> false
+                    event.type == "income" -> params.incomeVariationMin != params.incomeVariationMax
+                    else -> event.category?.let { params.expenseCategoryVariation[it] }
+                        ?.takeUnless { it.isEmpty() }?.let { it.first != it.last }
+                        ?: (params.expenseVariationMin != params.expenseVariationMax)
+                }
+            }
+
         for (run in 0 until runs) {
             val events = ArrayList<ContractEvent>(baseEvents.size + 8)
 
             // Step 2: per-event variation in canonical order. Draws happen only for enabled branches.
-            for (event in baseEvents) {
+            for (event in drawOrder) {
                 // Exact amounts bypass both scalar and category variation, consuming no draw.
                 if (event.fixedAmount || (versionThree && event.type == "adjustment")) {
                     events.add(event)
@@ -103,7 +121,7 @@ object ContractSimulation {
                         amount = minOf(0L, ContractMoney.scaleCentsByPercent(amount, pct.toLong()))
                     }
                 }
-                events.add(event.copy(amountCents = amount))
+                if (event.date < scenario.windowEndExclusive) events.add(event.copy(amountCents = amount))
             }
 
             // Step 3: surprise checks. `nextPpmHit` always consumes one draw, even at ppm = 0.
@@ -185,8 +203,25 @@ object ContractSimulation {
             endingBalanceP90Cents = endingP(9, 10),
             projectedLowPointCents = projectedLowPointCents,
             safeToSpendCents = ContractMoney.checkedSubtract(lowerTrough, params.reserveCents),
+            samplingCaution = variable && samplingCaution(troughs, params),
+            reserveCents = params.reserveCents,
         )
         return risk to daily
+    }
+
+    /**
+     * Invert the 95% Dvoretzky–Kiefer–Wolfowitz band at the selected quantile.
+     * This guard covers sampling error under independent paths, never model error.
+     * For 500 paths at p10 the lower bound is rank 20, versus the point estimate at 50.
+     * Floating point determines only the rank. All money comparisons are exact.
+     */
+    internal fun samplingCaution(sortedTroughs: LongArray, params: ContractSimulationParams): Boolean {
+        val n = sortedTroughs.size
+        if (n < 30) return true
+        val epsilon = kotlin.math.sqrt(kotlin.math.ln(40.0) / (2.0 * n))
+        val lower = params.quantileNum.toDouble() / params.quantileDen - epsilon
+        if (lower <= 0.0) return true
+        return sortedTroughs[kotlin.math.ceil(n * lower).toInt() - 1] <= params.reserveCents
     }
 
     private fun buildDailyPercentiles(

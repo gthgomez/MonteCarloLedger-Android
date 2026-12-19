@@ -70,6 +70,17 @@ class PurchaseOutlookTest {
     }
 
     @Test
+    fun samplingNoiseAndAReserveGapCannotApproveAPurchase() {
+        val before = headline(40_000L, 50_000L)
+        val sampled = purchase(before, headline(1L, 200L).copy(samplingCaution = true))
+        assertEquals(PurchaseOutlook.UNCERTAIN, sampled.outlook())
+        assertTrue(ScenarioComparisonText.verdict(sampled).contains("Too close"))
+        val reserve = purchase(before, headline(1L, 20_000L).copy(reserveCents = 25_000L))
+        assertEquals(PurchaseOutlook.RESERVE_AT_RISK, reserve.outlook())
+        assertTrue(ScenarioComparisonText.verdict(reserve).contains("\$250.00 reserve"))
+    }
+
+    @Test
     fun aMissingRiskModelCannotApproveAPurchaseOrHideAScheduledDeficit() {
         val before = headline(null, 5_000L)
         val unknown = purchase(before, headline(null, 1_000L))
