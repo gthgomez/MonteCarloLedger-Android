@@ -37,7 +37,7 @@ object ScenarioComparisonText {
                 } else {
                     "This purchase exceeds the spending estimate."
                 }
-                "$warning Estimated safe to spend after the purchase is $remaining."
+                "$warning The estimated margin after the purchase is $remaining."
             }
             PurchaseOutlook.RESERVE_AT_RISK ->
                 "The schedule or simulation leaves no room above your ${centsToDisplay(after.reserveCents)} reserve. " +
@@ -55,13 +55,23 @@ object ScenarioComparisonText {
 
     /** Plain-language verdict for a paycheck-delay comparison. */
     fun verdict(simulation: PaycheckDelaySimulation): String {
-        if (simulation.delayDays == 0) return "No delay applied — the schedules are identical."
+        val after = simulation.delayed
+        val warning = when {
+            after.projectedLowPointCents < 0L -> " Your scheduled cash falls below zero on ${after.firstNegativeDate ?: after.projectedLowPointDate}."
+            after.reserveCents > 0L && (after.projectedLowPointCents <= after.reserveCents ||
+                (after.safeToSpendCents ?: Long.MAX_VALUE) <= 0L) ->
+                " Your plan could reach or fall below the ${centsToDisplay(after.reserveCents)} reserve."
+            after.samplingCaution -> " Too close to call. Another sample could erase the remaining margin."
+            after.safeToSpendCents == 0L || after.projectedLowPointCents == 0L -> " No cushion remains."
+            else -> ""
+        }
+        if (simulation.delayDays == 0) return "No delay applied — the schedules are identical.$warning"
         val safeDelta = simulation.change.safeToSpendCents
         val risk = when {
-            safeDelta == null -> "safe to spend is not modelled"
-            safeDelta < 0 -> "safe to spend falls by ${centsToDisplay(-safeDelta)}"
-            safeDelta == 0L -> "safe to spend does not move"
-            else -> "safe to spend improves by ${centsToDisplay(safeDelta)}"
+            safeDelta == null -> "the modeled margin is unavailable"
+            safeDelta < 0 -> "the modeled margin falls by ${centsToDisplay(-safeDelta)}"
+            safeDelta == 0L -> "the modeled margin does not move"
+            else -> "the modeled margin improves by ${centsToDisplay(safeDelta)}"
         }
         val lowPoint = when {
             simulation.change.projectedLowPointCents < 0 ->
@@ -70,13 +80,13 @@ object ScenarioComparisonText {
             else ->
                 "the projected low point rises by ${centsToDisplay(simulation.change.projectedLowPointCents)}"
         }
-        return "A ${simulation.delayDays}-day delay means $risk and $lowPoint."
+        return "A ${simulation.delayDays}-day delay means $risk and $lowPoint.$warning"
     }
 
     /** Label/value rows for the purchase comparison card. */
     fun rows(simulation: PurchaseSimulation): List<Pair<String, String>> =
         listOf(
-            "Safe to spend" to compare(
+            "Modeled margin" to compare(
                 simulation.baseline.safeToSpendCents,
                 simulation.withPurchase.safeToSpendCents,
                 ::centsToDisplay,
@@ -98,7 +108,7 @@ object ScenarioComparisonText {
     /** Label/value rows for the paycheck-delay comparison card. */
     fun rows(simulation: PaycheckDelaySimulation): List<Pair<String, String>> =
         listOf(
-            "Safe to spend" to
+            "Modeled margin" to
                 compare(simulation.baseline.safeToSpendCents, simulation.delayed.safeToSpendCents, ::centsToDisplay),
             "Projected low point" to compare(
                 simulation.baseline.projectedLowPointCents,
@@ -116,7 +126,7 @@ object ScenarioComparisonText {
 
     private fun deltaRows(change: ScenarioHeadlineDelta): List<Pair<String, String>> = listOf(
         "Low point change" to signedCents(change.projectedLowPointCents),
-        "Safe to spend change" to (change.safeToSpendCents?.let(::signedCents) ?: "—"),
+        "Modeled margin change" to (change.safeToSpendCents?.let(::signedCents) ?: "—"),
         "First negative change" to (change.firstNegativeDateShiftDays?.let(::signedDays) ?: "—"),
     )
 

@@ -32,7 +32,7 @@ class PurchaseOutlookTest {
         val result = purchase(headline(20_000L, 20_000L), headline(16_000L, 16_000L))
         assertEquals(PurchaseOutlook.WITHIN_ESTIMATE, result.outlook())
         assertTrue(ScenarioComparisonText.verdict(result).contains("\$160.00"))
-        assertEquals("-\$40.00", ScenarioComparisonText.rows(result).toMap()["Safe to spend change"])
+        assertEquals("-\$40.00", ScenarioComparisonText.rows(result).toMap()["Modeled margin change"])
     }
 
     @Test
@@ -78,6 +78,10 @@ class PurchaseOutlookTest {
         val reserve = purchase(before, headline(1L, 20_000L).copy(reserveCents = 25_000L))
         assertEquals(PurchaseOutlook.RESERVE_AT_RISK, reserve.outlook())
         assertTrue(ScenarioComparisonText.verdict(reserve).contains("\$250.00 reserve"))
+        val delay = PaycheckDelaySimulation(3, before, sampled.withPurchase, sampled.change)
+        assertTrue(ScenarioComparisonText.verdict(delay).contains("Too close"))
+        assertTrue(ScenarioComparisonText.rows(delay).toMap().containsKey("Modeled margin"))
+        assertTrue(ScenarioComparisonText.verdict(delay.copy(delayed = reserve.withPurchase)).contains("\$250.00 reserve"))
     }
 
     @Test

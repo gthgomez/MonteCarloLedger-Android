@@ -647,7 +647,7 @@ class ScenarioOpsTest {
             ScenarioComparisonText.verdict(purchase),
         )
         val rows = ScenarioComparisonText.rows(purchase).toMap()
-        assertEquals("-\$703.43 → -\$903.43", rows["Safe to spend"])
+        assertEquals("-\$703.43 → -\$903.43", rows["Modeled margin"])
         assertEquals("-\$500.00 → -\$700.00", rows["Projected low point"])
         assertEquals("100.0% → 100.0%", rows["Odds of going negative"])
         assertEquals("2026-03-10 → 2026-02-10", rows["First negative day"])
@@ -662,13 +662,13 @@ class ScenarioOpsTest {
             change = ScenarioHeadlineDelta(-43_353L, -50_000L, 0L, -28L),
         )
         assertEquals(
-            "A 25-day delay means safe to spend falls by \$433.53 and the projected low point drops by \$500.00.",
+            "A 25-day delay means the modeled margin falls by \$433.53 and the projected low point drops by \$500.00. Your scheduled cash falls below zero on 2026-02-10.",
             ScenarioComparisonText.verdict(delay),
         )
         assertEquals("25 day(s)", ScenarioComparisonText.rows(delay).toMap()["Delay"])
         assertEquals(
             "A zero-day delay leaves the schedule alone",
-            "No delay applied — the schedules are identical.",
+            "No delay applied — the schedules are identical. Your scheduled cash falls below zero on 2026-02-10.",
             ScenarioComparisonText.verdict(delay.copy(delayDays = 0)),
         )
     }

@@ -116,6 +116,16 @@ data class AppUiState(
      */
     val assumptionProvenance: List<AssumptionProvenance> = emptyList(),
 ) {
+    /** Per-paycheck pacing is deterministic. Do not advertise it over a tighter plan. */
+    val windowPacingNotice: String?
+        get() = when {
+            spendingWarning != null -> spendingWarning
+            planningReserveCents != 0L -> "Use the dashboard estimate to account for your cash reserve."
+            safeToSpendCents <= 0L -> "The full forecast has no room for extra spending."
+            !isBalanceReconciled || bankLedgerMismatch -> "Confirm your balance before planning extra spending."
+            else -> null
+        }
+
     /** The provenance row for the displayed overdraft probability, if any (WS4). */
     val riskProbabilityProvenance: AssumptionProvenance?
         get() = assumptionProvenance.firstOrNull { it.label == AssumptionProvenance.RISK_PROBABILITY_LABEL }
