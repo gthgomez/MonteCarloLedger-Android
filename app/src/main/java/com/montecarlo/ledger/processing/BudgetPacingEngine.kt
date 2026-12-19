@@ -28,6 +28,7 @@ object BudgetPacingEngine {
         dailyVelocityCents: Long,
         maxDays: Int = 90,
     ): Int {
+        if (safeToSpendCents <= 0L) return 0
         if (dailyVelocityCents <= 0L) return maxDays
         return (safeToSpendCents / dailyVelocityCents)
             .coerceIn(0L, maxDays.toLong())
@@ -53,17 +54,21 @@ object BudgetPacingEngine {
 
         val actualVelocity = spendingLast7Days / 7L
 
-        val runwayDays = if (actualVelocity > 0L) {
-            safeToSpendCents.toDouble() / actualVelocity.toDouble()
-        } else {
-            Double.POSITIVE_INFINITY
+        val runwayDays = when {
+            safeToSpendCents <= 0L -> 0.0
+            actualVelocity > 0L -> safeToSpendCents.toDouble() / actualVelocity.toDouble()
+            else -> Double.POSITIVE_INFINITY
         }
+
+        // Compare ratios without overflowing on high balances.
+        fun exceeds(percent: Long): Boolean =
+            actualVelocity.toBigInteger() * 100L.toBigInteger() > targetVelocity.toBigInteger() * percent.toBigInteger()
 
         val status = when {
             safeToSpendCents <= 0L -> PacingStatus.CRITICAL
             runwayDays < 7.0 && daysUntil > 0 -> PacingStatus.CRITICAL
-            targetVelocity > 0L && actualVelocity > (targetVelocity * 140L) / 100L -> PacingStatus.CRITICAL
-            targetVelocity > 0L && actualVelocity > (targetVelocity * 115L) / 100L -> PacingStatus.WARNING
+            targetVelocity > 0L && exceeds(140L) -> PacingStatus.CRITICAL
+            targetVelocity > 0L && exceeds(115L) -> PacingStatus.WARNING
             else -> PacingStatus.ON_TRACK
         }
 

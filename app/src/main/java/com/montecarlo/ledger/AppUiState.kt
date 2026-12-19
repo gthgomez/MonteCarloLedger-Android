@@ -41,6 +41,7 @@ data class AppUiState(
     val probabilityNegativePct: Double = 0.0,
     val projectedTroubleDateLabel: String? = null,
     val firstNegativeDateLabel: String? = null,
+    val lowestBalanceEvent: String? = null,
     val lowestBalanceDateLabel: String? = null,
     val bankLedgerMismatch: Boolean = false,
     /** cents: cash ledger balance - bankBalanceCents when bankLedgerMismatch is true, else 0 */

@@ -18,6 +18,7 @@ internal val EVENT_COMPARATOR = compareBy<ForecastEvent> { it.date }
 data class BalanceForecastRow(
     val date: LocalDate,
     val balanceCents: Long,
+    val eventName: String? = null,
 )
 
 data class ForecastSummary(
@@ -196,6 +197,7 @@ object ForecastEngine {
             BalanceForecastRow(
                 date = event.date,
                 balanceCents = runningBalance,
+                eventName = event.description,
             )
         }
     }

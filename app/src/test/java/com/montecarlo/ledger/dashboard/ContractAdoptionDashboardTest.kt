@@ -84,6 +84,8 @@ class ContractAdoptionDashboardTest {
         assertEquals(25_000L, result.scenarioInputs?.simulation?.reserveCents)
         assertTrue(result.uiState.actionCenter.safeToSpendCaption.contains("reserve"))
         assertEquals(0L, result.uiState.dailyBudgetCents)
+        assertEquals(0, result.uiState.runwayDays)
+        assertEquals("Loan", result.uiState.lowestBalanceEvent)
         val corrupt = reporting.copy(balanceState = reporting.balanceState.copy(reserveCents = null))
         assertEquals(CanonicalForecastStatus.Failed, deriver.derive(corrupt, today).uiState.canonicalForecastStatus)
     }

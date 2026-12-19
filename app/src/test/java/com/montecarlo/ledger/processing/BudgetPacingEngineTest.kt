@@ -21,8 +21,16 @@ class BudgetPacingEngineTest {
     }
 
     @Test
-    fun clampedRunwayDays_usesMaximumWhenVelocityIsZero() {
-        assertEquals(90, BudgetPacingEngine.clampedRunwayDays(-5_000L, 0L))
+    fun zeroVelocityCannotTurnAShortfallIntoNinetyDaysOfRunway() {
+        assertEquals(90, BudgetPacingEngine.clampedRunwayDays(5_000L, 0L))
+        for (cash in listOf(-5_000L, 0L)) {
+            assertEquals(0, BudgetPacingEngine.clampedRunwayDays(cash, 0L))
+            val result = BudgetPacingEngine.calculatePacing(cash, 1, emptyList(), today)
+            assertEquals(0.0, result.runwayDays, 0.0)
+            assertEquals(PacingStatus.CRITICAL, result.pacingStatus)
+        }
+        val high = BudgetPacingEngine.calculatePacing(Long.MAX_VALUE, 1, emptyList(), today)
+        assertEquals(PacingStatus.ON_TRACK, high.pacingStatus)
     }
 
     @Test

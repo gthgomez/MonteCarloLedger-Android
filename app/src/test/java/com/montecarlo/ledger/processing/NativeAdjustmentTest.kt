@@ -60,14 +60,15 @@ class NativeAdjustmentTest {
             assertEquals(-40_000L, paired.median_balance_cents)
             assertEquals(-40_000L, paired.best_90_balance_cents)
             assertEquals(tomorrow.toString(), paired.most_common_first_negative_date)
-            assertEquals(baseline, paired.copy(
-                worst_10_balance_cents = baseline.worst_10_balance_cents,
-                median_balance_cents = baseline.median_balance_cents,
-                best_90_balance_cents = baseline.best_90_balance_cents,
-                most_common_first_negative_date = baseline.most_common_first_negative_date,
-                negative_window_start = baseline.negative_window_start,
-                negative_window_end = baseline.negative_window_end,
-            ))
+            assertEquals(tomorrow.toString(), paired.negative_window_start)
+            assertEquals(tomorrow.toString(), paired.negative_window_end)
+            assertEquals(baseline.dailyPercentiles, paired.dailyPercentiles)
+            assertEquals(baseline.worst_10_ending_balance_cents, paired.worst_10_ending_balance_cents)
+            assertEquals(baseline.median_ending_balance_cents, paired.median_ending_balance_cents)
+            assertEquals(baseline.best_90_ending_balance_cents, paired.best_90_ending_balance_cents)
+            // A smaller offsetting pair never controls the trough. All results must match.
+            val smallPair = listOf(credit.copy(amount_cents = 100L), debit.copy(amount_cents = -100L), delayedBill)
+            assertEquals(baseline, engine.runSimulation(10_000L, smallPair, today))
         }
     }
 

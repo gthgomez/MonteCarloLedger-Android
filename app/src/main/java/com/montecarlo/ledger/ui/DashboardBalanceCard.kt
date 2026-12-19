@@ -320,9 +320,11 @@ internal fun BalanceCard(
                         color = GlassTokens.ErrorRed
                     )
                 }
-                uiState.lowestBalanceDateLabel?.let {
+                uiState.lowestBalanceDateLabel?.let { date ->
+                    val low = uiState.forecastLowestBalanceCents?.let { " ${centsToDisplay(it)}" }.orEmpty()
+                    val cause = uiState.lowestBalanceEvent?.let { " after $it" }.orEmpty()
                     Text(
-                        "Lowest projected balance on $it",
+                        "Lowest projected balance$low on $date$cause",
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTokens.TextDim
                     )

@@ -423,6 +423,9 @@ class DashboardDeriver {
             projectedTroubleDateLabel = mc.most_common_first_negative_date,
             firstNegativeDateLabel = forecastSummary.firstNegativeDate?.toString(),
             lowestBalanceDateLabel = forecastSummary.lowestBalanceDate?.toString(),
+            lowestBalanceEvent = if (canonicalStatus == CanonicalForecastStatus.Live &&
+                forecastSummary.projectedLowPointCents < forecastOpeningCents
+            ) forecastRows.firstOrNull { it.balanceCents == forecastSummary.projectedLowPointCents }?.eventName else null,
             bankLedgerMismatch = mismatch,
             driftCents = driftCents,
             transactions = pack.txns,

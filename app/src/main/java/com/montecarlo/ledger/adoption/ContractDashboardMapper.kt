@@ -37,7 +37,7 @@ object ContractDashboardMapper {
         var balance = scenario.startingBalanceCents
         return ContractEngine.inWindowBaseEvents(scenario).map { event ->
             balance = ContractMoney.checkedAdd(balance, event.amountCents)
-            BalanceForecastRow(date = event.date, balanceCents = balance)
+            BalanceForecastRow(date = event.date, balanceCents = balance, eventName = event.name)
         }
     }
 
